@@ -65,7 +65,7 @@ The included headless benchmark is useful for repeatable software-rendering comp
 | --- | --- |
 | One compact map and one fixed route | Keeps the eight-hour scope on complete play, readable combat, and measurable performance rather than level tooling. |
 | PixiJS WebGL with local textures | Provides GPU sprite rendering while keeping runtime assets self-contained. A clear compatibility message appears if WebGL cannot initialize. |
-| Fixed-step simulation with a bounded catch-up accumulator | Keeps game rules stable across refresh rates and prevents a slow frame from creating an unbounded update spiral. |
+| Fixed-step simulation with a bounded catch-up accumulator | Keeps game rules stable across refresh rates and prevents a slow frame from creating an unbounded update spiral. Time rejected by both the frame-delta clamp and the step cap is counted as discarded simulation time. |
 | Route-distance movement, not per-enemy pathfinding | The route is static; distance and segment interpolation are enough and avoid redundant path searches. |
 | Precompute fixed route-segment angles | Every enemy on the same segment shares a constant orientation; calculating it once avoids repeated `atan2` work on each movement step. |
 | Reuse a private path-interpolation scratch result | `pointAt` is called for every moving enemy each step; its result is consumed immediately, so a module-local scratch object avoids two transient allocations per call without changing game state. |
@@ -73,6 +73,7 @@ The included headless benchmark is useful for repeatable software-rendering comp
 | One grid build per simulation step | Sharing the same buckets between tower targeting and splash damage avoids repeating a full-enemy indexing pass. |
 | Compact projectile arrays in one reverse pass | Removing every retired projectile with `indexOf`/`splice` makes bursts quadratic; one compaction pass keeps storage bounded and predictable. |
 | Reuse short-lived projectiles and effects | Stress and combat create frequent transient entities; reuse reduces allocation and garbage-collection pressure. |
+| Restore pooled sprite renderability when culling is disabled | A sprite hidden by a previous culling pass must render again in the baseline comparison; reset this state on reuse without adding a full per-frame traversal. |
 | Batch stress enemies in a `ParticleContainer` | Thousands of detailed display objects are a major rendering cost. A single batched layer preserves moving, colored hostiles while cutting scene-graph and draw overhead; towers and projectiles still use the real sprites. |
 | Run culling once per render frame and skip unused enemy-sprite culling in particle mode | Culling inside each fixed simulation step repeats during catch-up. The batched stress fixture does not render per-enemy sprites, so visiting their sprite records is wasted CPU work. Particle markers themselves are not offscreen-culled yet. |
 | Campaign and benchmark share the simulation | Stress results include the real movement, targeting, collision, and projectile logic. Only the mass-hostile visual representation is simplified for the final rendering comparison. |
@@ -81,7 +82,7 @@ The included headless benchmark is useful for repeatable software-rendering comp
 
 ## Deployment
 
-The static hosting manifest is `.openai/hosting.json`; the published build serves the Vite `dist/` directory. GitHub Actions runs the typecheck and production build on pushes and pull requests. The public play URL above was verified in a browser.
+The static hosting manifest is `.openai/hosting.json`; the published build serves the Vite `dist/` directory. GitHub Actions runs the typecheck, production build, and Playwright browser smoke checks on pushes and pull requests. The public play URL above was verified in a browser.
 
 ## Demo recording checklist
 

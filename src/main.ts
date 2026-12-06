@@ -202,6 +202,20 @@ function pointAt(distance: number, fromSegment = 1): { point: Point; segment: nu
 }
 function createEnemySprite(kind: EnemyKind): Sprite { const s = new Sprite(enemyTextures[kind]); s.anchor.set(.5); s.width = s.height = ENEMY[kind].radius * 2.1; s.eventMode = 'none'; return s; }
 function createHealthSprite(): Sprite { const s = new Sprite(Texture.WHITE); s.anchor.set(.5); s.tint = 0x91e3aa; s.width = 24; s.height = 3; s.eventMode = 'none'; return s; }
+type FrameBudget = { steps: number; accumulatorMs: number; droppedMs: number };
+function frameBudget(observedDeltaMs: number, accumulatedMs: number, timeScale: number): FrameBudget {
+  const observed = Math.max(0, Number.isFinite(observedDeltaMs) ? observedDeltaMs : 0);
+  const accepted = Math.min(100, observed);
+  let accumulatorMs = Math.max(0, accumulatedMs) + accepted * Math.max(0, timeScale);
+  let steps = 0;
+  while (accumulatorMs >= FIXED_MS && steps < 6) { accumulatorMs -= FIXED_MS; steps++; }
+  let droppedMs = (observed - accepted) * Math.max(0, timeScale);
+  if (steps === 6 && accumulatorMs > FIXED_MS) {
+    droppedMs += accumulatorMs - FIXED_MS;
+    accumulatorMs = FIXED_MS;
+  }
+  return { steps, accumulatorMs, droppedMs };
+}
 function spawnEnemy(kind: EnemyKind, progress = 0): Enemy {
   const config = ENEMY[kind];
   let e: Enemy;
@@ -211,7 +225,7 @@ function spawnEnemy(kind: EnemyKind, progress = 0): Enemy {
     const sprite = enemySpritePool.pop() ?? createEnemySprite(kind), healthSprite = healthSpritePool.pop() ?? createHealthSprite(); sprite.texture = enemyTextures[kind]; sprite.visible = !stressMode || !useBatchedStress; healthSprite.visible = !stressMode || !useBatchedStress; e = { kind, x: 0, y: 0, hp: config.hp, maxHp: config.hp, speed: config.speed, progress, segment: 1, slowTimer: 0, slowFactor: 1, radius: config.radius, sprite, healthSprite, stressParticle: null, active: true, bounty: config.bounty, id: ++enemyId }; if (!stressMode || !useBatchedStress) { enemyLayer.addChild(sprite); enemyLayer.addChild(healthSprite); }
   }
   const spriteMode = !stressMode || !useBatchedStress;
-  if (spriteMode) { e.sprite.visible = true; e.healthSprite.visible = true; if (e.sprite.parent !== enemyLayer) enemyLayer.addChild(e.sprite); if (e.healthSprite.parent !== enemyLayer) enemyLayer.addChild(e.healthSprite); }
+  if (spriteMode) { e.sprite.visible = true; e.healthSprite.visible = true; if (!useCull) { e.sprite.renderable = true; e.healthSprite.renderable = true; } if (e.sprite.parent !== enemyLayer) enemyLayer.addChild(e.sprite); if (e.healthSprite.parent !== enemyLayer) enemyLayer.addChild(e.healthSprite); }
   const p = pointAt(progress); e.x = p.point.x; e.y = p.point.y; e.segment = p.segment;
   if (stressMode && useBatchedStress && !e.stressParticle) { e.stressParticle = new Particle({ texture: Texture.WHITE, x: e.x, y: e.y, scaleX: config.radius * 1.35, scaleY: config.radius * 1.35, anchorX: .5, anchorY: .5, tint: STRESS_COLOR[kind] }); stressEnemyLayer.addParticle(e.stressParticle); }
   enemies.push(e); return e;
@@ -401,6 +415,7 @@ function finishBenchMeasurement() {
   step: benchStep,
   multiplier: stressMultiplier,
   counts: { enemies: enemies.length, towers: towers.filter(t => !t.sold).length, projectiles: projectiles.length },
+  healthBarsRenderable: enemies.reduce((count, enemy) => count + Number(enemy.healthSprite.renderable), 0),
   sampleOverflow: benchSampleOverflow,
   visibility: document.visibilityState,
   focused: document.hasFocus(),
@@ -408,6 +423,7 @@ function finishBenchMeasurement() {
   results: benchResults.map(result => result ? { ...result } : null),
 });
 (window as unknown as { __towerDefenseBenchStart?: (step: number, multiplier: number) => void }).__towerDefenseBenchStart = applyBenchmarkStep;
+(window as unknown as { __towerDefenseBenchFrameBudget?: typeof frameBudget }).__towerDefenseBenchFrameBudget = frameBudget;
 function updatePerfHud() {
   const m = metrics(); $('fps-value').textContent = sampleCount ? Math.round(m.fps).toString() : '—'; $('frame-value').textContent = sampleCount ? `${m.avg.toFixed(1)}` : '—'; $('pass-value').textContent = sampleCount ? `${m.pct45.toFixed(0)}%` : '—'; $('lab-bar-fill').style.width = `${Math.max(0, Math.min(100, m.pct45))}%`;
   const phase = benchPhase === 'warmup' ? `Warm-up ${benchCountdown.toFixed(1)}s` : benchPhase === 'measure' ? `Live sample ${benchCountdown.toFixed(1)}s` : benchPhase === 'done' ? `15s result · ${benchResults[benchStep]?.frames ?? 0} frames` : 'Live';
@@ -510,7 +526,7 @@ async function start() {
     frameMovementMs = frameGridMs = frameTargetingMs = frameProjectileMs = frameMaintenanceMs = frameCullingMs = frameSimSteps = frameDroppedMs = 0;
     const delta = Math.min(100, observedDelta); const startSim = performance.now();
     if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = BENCH_MEASUREMENT_MS / 1000; benchDeadline = performance.now() + BENCH_MEASUREMENT_MS; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples = []; benchSampleOverflow = 0; resetMetrics(); toast('15 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
-    if (!paused || stressMode) { accumulator += delta * (stressMode ? 1 : speed); let loops = 0; while (accumulator >= FIXED_MS && loops < 6) { simStep(FIXED_MS / 1000); accumulator -= FIXED_MS; loops++; } if (loops === 6) { const retained = Math.min(accumulator, FIXED_MS); frameDroppedMs += Math.max(0, accumulator - retained); accumulator = retained; } }
+    if (!paused || stressMode) { const budget = frameBudget(observedDelta, accumulator, stressMode ? 1 : speed); frameDroppedMs = budget.droppedMs; accumulator = budget.accumulatorMs; for (let i = 0; i < budget.steps; i++) simStep(FIXED_MS / 1000); }
     if (optimizeCullCadence) { const cullMark = performance.now(); updateCull(); frameCullingMs += performance.now() - cullMark; }
     simMs = performance.now() - startSim; frameClock += observedDelta; lastHud += delta; if (toastTimer > 0) { toastTimer -= delta / 1000; if (toastTimer <= 0) $('toast').classList.remove('show'); }
     if (lastHud > 160) { updateHud(); lastHud = 0; }

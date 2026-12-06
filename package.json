@@ -9,6 +9,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:cpu": "node scripts/smoke-cpu.mjs",
     "measure": "node scripts/measure.mjs"
   },
   "dependencies": {

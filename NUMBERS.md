@@ -95,3 +95,10 @@ The browser smoke test observed a changing stress bitmap, the exact full-load co
 | + Batched stress rendering | 39 | 1,016.5 ms | 1,016.6 ms | 0% | 100% | -5% |
 
 The browser was visibly on the deployed game and its gameplay flow was also exercised: a Pulse Array was placed, wave 1 was started, one enemy appeared, and campaign restart returned the board to READY. These checks establish that the deployed UI and basic controls worked; they do not satisfy the stress performance gate or validate user input latency under load. The face-and-voice demo video remains to be recorded by the project owner.
+
+
+## Correctness regressions fixed on the PR branch
+
+- A deterministic 433 ms frame-budget case now reports 333 ms discarded at 1× after the 100 ms input clamp; a 3× case also verifies overflow discarded at the six-step cap. The accounting uses simulation-time milliseconds.
+- The browser smoke test starts a campaign enemy so culling marks its full-health bar non-renderable, then switches to the no-cull stress baseline and asserts that all 5,000 health bars are renderable after sprite reuse.
+- GitHub Actions runs both production browser smoke scripts after installing Playwright Chromium.

@@ -16,7 +16,24 @@ try {
   await page.locator('#game-canvas canvas').filter({ visible: true }).waitFor();
   const cpuCanvas = page.getByLabel('CPU stress view of the live battlefield');
   assert.equal(await cpuCanvas.isVisible(), false);
+
+  // A long RAF interval must report the part discarded by the 100 ms input clamp.
+  const longFrame = await page.evaluate(() => window.__towerDefenseBenchFrameBudget(433, 0, 1));
+  assert.equal(longFrame.steps, 6);
+  assert.ok(Math.abs(longFrame.droppedMs - 333) < 0.01, `expected 333 ms dropped, got ${longFrame.droppedMs}`);
+  const scaledFrame = await page.evaluate(() => window.__towerDefenseBenchFrameBudget(100, 0, 3));
+  assert.equal(scaledFrame.steps, 6);
+  assert.ok(Math.abs(scaledFrame.droppedMs - (200 - 1000 / 60)) < 0.01, `unexpected capped catch-up loss: ${scaledFrame.droppedMs}`);
+
+  // Seed a pooled, cull-hidden campaign health bar, then switch to the no-cull baseline.
+  await page.getByRole('button', { name: /Begin wave 1/ }).click();
+  await page.getByText(/hostiles active/).waitFor();
+  const campaign = await page.evaluate(() => window.__towerDefenseBench());
+  assert.ok(campaign.counts.enemies >= 1, 'campaign should have spawned at least one enemy');
+  assert.equal(campaign.healthBarsRenderable, 0, 'precondition: full-health campaign bar should be culled');
   await page.evaluate(() => window.__towerDefenseBenchStart(0, 1));
+  const baseline = await page.evaluate(() => window.__towerDefenseBench());
+  assert.equal(baseline.healthBarsRenderable, 5000, 'reused health bars must render when culling is disabled');
   assert.equal(await page.evaluate(() => window.__towerDefenseBench().renderer), 'pixi-webgl');
   await page.evaluate(() => window.__towerDefenseBenchStart(3, 1));
   await cpuCanvas.waitFor({ state: 'visible' });
