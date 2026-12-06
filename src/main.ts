@@ -7,7 +7,8 @@ type Point = { x: number; y: number };
 type Tower = { id: number; kind: TowerKind; x: number; y: number; level: number; cooldown: number; sprite: Sprite; sold: boolean };
 type Enemy = { kind: EnemyKind; x: number; y: number; hp: number; maxHp: number; speed: number; progress: number; segment: number; slowTimer: number; slowFactor: number; radius: number; sprite: Sprite; healthSprite: Sprite; stressParticle: Particle | null; active: boolean; bounty: number; id: number };
 type Projectile = { x: number; y: number; vx: number; vy: number; speed: number; damage: number; target: Enemy | null; towerKind: TowerKind; splash: number; slow: number; slowDuration: number; life: number; sprite: Sprite; active: boolean };
-type BenchResult = { avg: number; fps: number; pct45: number; pct33: number; p95: number; max: number; frames: number };
+type BenchResult = { avg: number; fps: number; pct45: number; pct33: number; p50: number; p95: number; p99: number; max: number; frames: number; samples: BenchFrame[] };
+type BenchFrame = { rafMs: number; simMs: number; renderMs: number; movementMs: number; gridMs: number; targetingMs: number; projectileMs: number; maintenanceMs: number; cullingMs: number; steps: number; droppedMs: number; visible: boolean; focused: boolean };
 
 const WORLD_W = 1200;
 const WORLD_H = 760;
@@ -82,7 +83,9 @@ let benchDeadline = 0;
 let benchSampleCount = 0;
 let benchAt45 = 0;
 let benchOver33 = 0;
-let benchSamples = new Float32Array(1200);
+const MAX_BENCH_SAMPLES = 10000;
+let benchSamples: BenchFrame[] = [];
+let benchSampleOverflow = 0;
 const benchResults: Array<BenchResult | null> = [null, null, null, null];
 let useSpatialGrid = true;
 let usePool = true;
@@ -99,6 +102,14 @@ let sampleCount = 0;
 let simMs = 0;
 let renderMs = 0;
 let renderMark = 0;
+let frameMovementMs = 0;
+let frameGridMs = 0;
+let frameTargetingMs = 0;
+let frameProjectileMs = 0;
+let frameMaintenanceMs = 0;
+let frameCullingMs = 0;
+let frameSimSteps = 0;
+let frameDroppedMs = 0;
 let lastHud = 0;
 let effectTimer = 0;
 let currentFx: { x: number; y: number; life: number; sprite: Sprite; kind: string }[] = [];
@@ -162,13 +173,18 @@ function pathMetrics() {
   return { cumulative, total };
 }
 const PATH_METRICS = pathMetrics();
-function pointAt(distance: number, fromSegment = 1): { point: Point; segment: number } {
+const PATH_SEGMENT_ANGLES = new Float32Array(PATH.length);
+for (let i = 1; i < PATH.length; i++) PATH_SEGMENT_ANGLES[i] = Math.atan2(PATH[i].y - PATH[i - 1].y, PATH[i].x - PATH[i - 1].x);
+const pointAtResult = { x: 0, y: 0, segment: 1 };
+function pointAt(distance: number, fromSegment = 1) {
   let seg = Math.max(1, Math.min(fromSegment, PATH.length - 1));
   while (seg < PATH.length - 1 && distance >= PATH_METRICS.cumulative[seg]) seg++;
   while (seg > 1 && distance < PATH_METRICS.cumulative[seg - 1]) seg--;
   const a = PATH[seg - 1], b = PATH[seg], span = PATH_METRICS.cumulative[seg] - PATH_METRICS.cumulative[seg - 1];
   const t = Math.max(0, Math.min(1, (distance - PATH_METRICS.cumulative[seg - 1]) / span));
-  return { point: { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, segment: seg };
+  // All callers consume this scratch result immediately; reusing it avoids two short-lived objects per moving enemy.
+  pointAtResult.x = a.x + (b.x - a.x) * t; pointAtResult.y = a.y + (b.y - a.y) * t; pointAtResult.segment = seg;
+  return pointAtResult;
 }
 function createEnemySprite(kind: EnemyKind): Sprite { const s = new Sprite(enemyTextures[kind]); s.anchor.set(.5); s.width = s.height = ENEMY[kind].radius * 2.1; s.eventMode = 'none'; return s; }
 function createHealthSprite(): Sprite { const s = new Sprite(Texture.WHITE); s.anchor.set(.5); s.tint = 0x91e3aa; s.width = 24; s.height = 3; s.eventMode = 'none'; return s; }
@@ -182,7 +198,7 @@ function spawnEnemy(kind: EnemyKind, progress = 0): Enemy {
   }
   const spriteMode = !stressMode || !useBatchedStress;
   if (spriteMode) { e.sprite.visible = true; e.healthSprite.visible = true; if (e.sprite.parent !== enemyLayer) enemyLayer.addChild(e.sprite); if (e.healthSprite.parent !== enemyLayer) enemyLayer.addChild(e.healthSprite); }
-  const p = pointAt(progress); e.x = p.point.x; e.y = p.point.y; e.segment = p.segment;
+  const p = pointAt(progress); e.x = p.x; e.y = p.y; e.segment = p.segment;
   if (stressMode && useBatchedStress && !e.stressParticle) { e.stressParticle = new Particle({ texture: Texture.WHITE, x: e.x, y: e.y, scaleX: config.radius * 1.35, scaleY: config.radius * 1.35, anchorX: .5, anchorY: .5, tint: STRESS_COLOR[kind] }); stressEnemyLayer.addParticle(e.stressParticle); }
   enemies.push(e); return e;
 }
@@ -277,12 +293,12 @@ function updateEnemies(dt: number) {
     if (e.slowTimer > 0) { e.slowTimer -= dt; if (e.slowTimer <= 0) e.slowFactor = 1; }
     e.progress += e.speed * e.slowFactor * dt;
     if (e.progress >= PATH_METRICS.total) {
-      if (stressMode) { e.progress = 0; e.segment = 1; const start = pointAt(0); e.x = start.point.x; e.y = start.point.y; if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; } }
+      if (stressMode) { e.progress = 0; e.segment = 1; const start = pointAt(0); e.x = start.x; e.y = start.y; if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; } }
       else removeEnemy(e, true);
       continue;
     }
-    const loc = pointAt(e.progress, e.segment); e.x = loc.point.x; e.y = loc.point.y; e.segment = loc.segment;
-    const angle = Math.atan2(PATH[e.segment].y - PATH[e.segment - 1].y, PATH[e.segment].x - PATH[e.segment - 1].x);
+    const loc = pointAt(e.progress, e.segment); e.x = loc.x; e.y = loc.y; e.segment = loc.segment;
+    const angle = PATH_SEGMENT_ANGLES[e.segment];
     if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; e.stressParticle.rotation = angle; }
     else { e.sprite.position.set(e.x, e.y); e.sprite.rotation = angle; if (!useCull || e.hp < e.maxHp) { e.healthSprite.position.set(e.x, e.y - e.radius - 7); e.healthSprite.width = 23 * Math.max(0, e.hp / e.maxHp); e.healthSprite.tint = e.hp / e.maxHp > .55 ? 0x91e3aa : e.hp / e.maxHp > .25 ? 0xf1ca72 : 0xec8275; } if (e.slowTimer > 0) e.sprite.alpha = .64 + Math.sin(elapsed * 12) * .12; else e.sprite.alpha = 1; }
   }
@@ -324,32 +340,62 @@ function compactEnemies() {
   enemies.length = write;
 }
 function updateCull() {
-  if (!useCull) { for (const e of enemies) { e.sprite.renderable = true; e.healthSprite.renderable = true; } for (const p of projectiles) p.sprite.renderable = true; return; }
+  if (!useCull) return;
   const left = -viewOffsetX / viewportScale, top = -viewOffsetY / viewportScale, right = left + canvasHost.clientWidth / viewportScale, bottom = top + canvasHost.clientHeight / viewportScale, pad = 36;
-  for (const e of enemies) { const visible = e.x > left - pad && e.x < right + pad && e.y > top - pad && e.y < bottom + pad; e.sprite.renderable = visible; e.healthSprite.renderable = visible && e.hp < e.maxHp; }
+  // The stress ParticleContainer does not render these per-enemy sprites, so visiting them here is wasted CPU work.
+  if (!useBatchedStress) for (const e of enemies) { const visible = e.x > left - pad && e.x < right + pad && e.y > top - pad && e.y < bottom + pad; e.sprite.renderable = visible; e.healthSprite.renderable = visible && e.hp < e.maxHp; }
   for (const p of projectiles) p.sprite.renderable = p.x > left - pad && p.x < right + pad && p.y > top - pad && p.y < bottom + pad;
 }
 function simStep(dt: number) {
+  frameSimSteps++;
+  let mark = performance.now();
   elapsed += dt; if (!stressMode) updateWave(dt);
-  updateEnemies(dt); if (useSpatialGrid) buildGrid(); updateTowers(dt); updateProjectiles(dt); compactProjectiles(); updateEffects(dt); compactEnemies(); updateStress(dt); updateCull();
+  updateEnemies(dt); frameMovementMs += performance.now() - mark;
+  mark = performance.now(); if (useSpatialGrid) buildGrid(); frameGridMs += performance.now() - mark;
+  mark = performance.now(); updateTowers(dt); frameTargetingMs += performance.now() - mark;
+  mark = performance.now(); updateProjectiles(dt); frameProjectileMs += performance.now() - mark;
+  mark = performance.now(); compactProjectiles(); updateEffects(dt); compactEnemies(); updateStress(dt); frameMaintenanceMs += performance.now() - mark;
 }
 
 function resetMetrics() { totalFrames = 0; over33 = 0; atLeast45 = 0; recentFrameTimes.fill(0); frameIndex = 0; sampleCount = 0; frameClock = 0; }
-function recordFrame(ms: number) { recentFrameTimes[frameIndex] = ms; frameIndex = (frameIndex + 1) % recentFrameTimes.length; sampleCount = Math.min(recentFrameTimes.length, sampleCount + 1); totalFrames++; if (ms > 33) over33++; if (ms <= 1000 / 45) atLeast45++; if (stressMode && benchPhase === 'measure' && benchSampleCount < benchSamples.length) { benchSamples[benchSampleCount++] = ms; if (ms > 33) benchOver33++; if (ms <= 1000 / 45) benchAt45++; } }
+function recordFrame(ms: number) {
+  recentFrameTimes[frameIndex] = ms; frameIndex = (frameIndex + 1) % recentFrameTimes.length; sampleCount = Math.min(recentFrameTimes.length, sampleCount + 1); totalFrames++;
+  if (ms > 33) over33++; if (ms <= 1000 / 45) atLeast45++;
+  if (stressMode && benchPhase === 'measure') {
+    if (benchSamples.length < MAX_BENCH_SAMPLES) {
+      benchSamples.push({ rafMs: ms, simMs, renderMs, movementMs: frameMovementMs, gridMs: frameGridMs, targetingMs: frameTargetingMs, projectileMs: frameProjectileMs, maintenanceMs: frameMaintenanceMs, cullingMs: frameCullingMs, steps: frameSimSteps, droppedMs: frameDroppedMs, visible: document.visibilityState === 'visible', focused: document.hasFocus() });
+      benchSampleCount++;
+      if (ms > 33) benchOver33++;
+      if (ms <= 1000 / 45) benchAt45++;
+    } else benchSampleOverflow++;
+  }
+}
 function metrics() {
   let sum = 0, max = 0; for (let i = 0; i < sampleCount; i++) { const v = recentFrameTimes[i]; sum += v; if (v > max) max = v; }
   return { avg: sampleCount ? sum / sampleCount : 0, fps: sampleCount ? 1000 / (sum / sampleCount) : 0, max, pct45: totalFrames ? atLeast45 / totalFrames * 100 : 0, pct33: totalFrames ? over33 / totalFrames * 100 : 0 };
 }
 function finishBenchMeasurement() {
-  const values = Array.from(benchSamples.slice(0, benchSampleCount)).sort((a, b) => a - b); const sum = values.reduce((a, b) => a + b, 0); const avg = values.length ? sum / values.length : 0;
-  const result: BenchResult = { avg, fps: avg ? 1000 / avg : 0, pct45: benchSampleCount ? benchAt45 / benchSampleCount * 100 : 0, pct33: benchSampleCount ? benchOver33 / benchSampleCount * 100 : 0, p95: values.length ? values[Math.min(values.length - 1, Math.floor(values.length * .95))] : 0, max: values.length ? values[values.length - 1] : 0, frames: benchSampleCount };
+  const values = benchSamples.map(sample => sample.rafMs).sort((a, b) => a - b); const sum = values.reduce((a, b) => a + b, 0); const avg = values.length ? sum / values.length : 0;
+  const percentile = (p: number) => values.length ? values[Math.max(0, Math.ceil(values.length * p) - 1)] : 0;
+  const result: BenchResult = { avg, fps: avg ? 1000 / avg : 0, pct45: benchSampleCount ? benchAt45 / benchSampleCount * 100 : 0, pct33: benchSampleCount ? benchOver33 / benchSampleCount * 100 : 0, p50: percentile(.5), p95: percentile(.95), p99: percentile(.99), max: values.length ? values[values.length - 1] : 0, frames: benchSampleCount, samples: benchSamples.slice() };
   benchResults[benchStep] = result; benchPhase = 'done'; $<HTMLButtonElement>('next-optimization').disabled = benchStep >= 3;
 }
+// A small read-only hook lets the local Playwright runner save raw samples rather than scraping the HUD.
+(window as unknown as { __towerDefenseBench?: () => unknown }).__towerDefenseBench = () => ({
+  phase: benchPhase,
+  step: benchStep,
+  multiplier: stressMultiplier,
+  counts: { enemies: enemies.length, towers: towers.filter(t => !t.sold).length, projectiles: projectiles.length },
+  sampleOverflow: benchSampleOverflow,
+  visibility: document.visibilityState,
+  focused: document.hasFocus(),
+  results: benchResults.map(result => result ? { ...result } : null),
+});
 function updatePerfHud() {
   const m = metrics(); $('fps-value').textContent = sampleCount ? Math.round(m.fps).toString() : '—'; $('frame-value').textContent = sampleCount ? `${m.avg.toFixed(1)}` : '—'; $('pass-value').textContent = sampleCount ? `${m.pct45.toFixed(0)}%` : '—'; $('lab-bar-fill').style.width = `${Math.max(0, Math.min(100, m.pct45))}%`;
   const phase = benchPhase === 'warmup' ? `Warm-up ${benchCountdown.toFixed(1)}s` : benchPhase === 'measure' ? `Live sample ${benchCountdown.toFixed(1)}s` : benchPhase === 'done' ? `10s result · ${benchResults[benchStep]?.frames ?? 0} frames` : 'Live';
   const result = benchResults[benchStep]; const prior = benchStep > 0 ? benchResults[benchStep - 1] : null; const delta = benchStep > 0 && result && prior ? ` · ${((result.avg / prior.avg - 1) * 100).toFixed(0)}% vs previous step` : '';
-  const stats = benchPhase === 'done' && result ? `45+ FPS ${result.pct45.toFixed(1)}% · >33ms ${result.pct33.toFixed(1)}% · p95 ${result.p95.toFixed(1)}ms` : `45+ FPS ${m.pct45.toFixed(1)}% · >33ms ${m.pct33.toFixed(1)}%`;
+  const stats = benchPhase === 'done' && result ? `45+ FPS ${result.pct45.toFixed(1)}% · >33ms ${result.pct33.toFixed(1)}% · p95 ${result.p95.toFixed(1)}ms · p99 ${result.p99.toFixed(1)}ms` : `45+ FPS ${m.pct45.toFixed(1)}% · >33ms ${m.pct33.toFixed(1)}%`;
   $('lab-detail').textContent = `${benchLabel()} · ${phase} · ${enemies.length.toLocaleString()} enemies · ${towers.filter(t => !t.sold).length.toLocaleString()} towers · ${projectiles.length.toLocaleString()} projectiles · ${stats}${delta}`;
   $('load-level').textContent = `${Math.round(stressMultiplier * 100)}%`;
   document.querySelectorAll('.optimization-steps .step').forEach((el, i) => { el.classList.toggle('active', i === benchStep); el.classList.toggle('done', i < benchStep); });
@@ -398,7 +444,7 @@ function applyBenchmarkStep(step: number, multiplier = 1) {
   let placed = 0; for (let row = 0; row < 10 && placed < targetTowers; row++) for (let col = 0; col < 10 && placed < targetTowers; col++) { const x = 52 + col * 122, y = 54 + row * 72; const kind: TowerKind = placed % 3 === 0 ? 'pulse' : placed % 3 === 1 ? 'mortar' : 'cryo'; const sprite = new Sprite(towerTextures[kind]); sprite.anchor.set(.5); sprite.width = sprite.height = 52; sprite.position.set(x, y); towerLayer.addChild(sprite); towers.push({ id: ++towerId, kind, x, y, level: 1, cooldown: .04, sprite, sold: false }); placed++; }
   for (let i = 0; i < targetProjectiles; i++) { const t = towers[i % towers.length], e = enemies[(i * 7) % enemies.length]; if (t && e) fire(t, e); }
   $('mode-label').textContent = 'PERFORMANCE LAB · STRESS FIXTURE'; $('screen-title').innerHTML = 'Measure the frontier<span>.</span>'; $('sector-label').textContent = 'ENGINE ROOM · DETERMINISTIC LOAD'; $('wave-state').textContent = `BENCH ${step} / 3`; $('wave-button-label').textContent = 'Campaign paused'; $('wave-button').setAttribute('disabled', 'true'); $('mission-text').textContent = 'Stress entities use live movement, targeting, collision, and rendering.'; $('benchmark-button').textContent = step === 0 ? 'Restart baseline' : 'Restart comparison'; $<HTMLButtonElement>('next-optimization').disabled = true; $('next-optimization').textContent = step >= 3 ? 'All steps measured' : `Next: ${['', 'Spatial grid', 'Projectile and effect pools', 'Batched stress rendering'][step + 1]}`;
-  benchPhase = 'warmup'; benchCountdown = 5; benchDeadline = performance.now() + 5000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples.fill(0); resetMetrics(); updateHud(); toast(`${targetEnemies.toLocaleString()} ENEMIES · ${targetTowers} TOWERS · ${targetProjectiles.toLocaleString()} PROJECTILES`);
+  benchPhase = 'warmup'; benchCountdown = 5; benchDeadline = performance.now() + 5000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples = []; benchSampleOverflow = 0; resetMetrics(); updateHud(); toast(`${targetEnemies.toLocaleString()} ENEMIES · ${targetTowers} TOWERS · ${targetProjectiles.toLocaleString()} PROJECTILES`);
 }
 function stopBenchmark() { stressMode = false; useSpatialGrid = true; usePool = true; useCull = true; benchStep = 0; for (const e of enemies) { e.active = false; e.sprite.visible = false; e.healthSprite.visible = false; if (usePool) enemyPool.push(e); } enemies.length = 0; for (const p of projectiles) { p.active = false; p.sprite.visible = false; if (usePool) projectilePool.push(p); } projectiles.length = 0; for (const t of towers) { towerLayer.removeChild(t.sprite); t.sprite.destroy(); } towers.length = 0; selectedTower = null; $('mode-label').textContent = 'FRONTIER CAMPAIGN'; $('screen-title').innerHTML = 'Hold the line<span>.</span>'; $('sector-label').textContent = 'SECTOR 01 · THE GLASS FLATS'; $('wave-state').textContent = 'READY'; $('wave-button').removeAttribute('disabled'); $('wave-button-label').textContent = 'Begin wave 1'; $('mission-text').textContent = 'Build a defense. Survive 50 waves.'; resetMetrics(); updateHud(); }
 
@@ -430,10 +476,13 @@ async function start() {
   const original = app.renderer.render.bind(app.renderer);
   (app.renderer as unknown as { render: (options: any) => any }).render = (options: any) => { renderMark = performance.now(); const out = original(options); renderMs = performance.now() - renderMark; return out; };
   app.ticker.add(ticker => {
-    const observedDelta = Math.max(0, ticker.elapsedMS); recordFrame(observedDelta); const delta = Math.min(100, observedDelta); const startSim = performance.now();
-    if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = 10; benchDeadline = performance.now() + 10000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples.fill(0); resetMetrics(); toast('10 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
-    if (!paused || stressMode) { accumulator += delta * (stressMode ? 1 : speed); let loops = 0; while (accumulator >= FIXED_MS && loops < 6) { simStep(FIXED_MS / 1000); accumulator -= FIXED_MS; loops++; } if (loops === 6) accumulator = Math.min(accumulator, FIXED_MS); }
-    simMs = performance.now() - startSim; frameClock += delta; lastHud += delta; if (toastTimer > 0) { toastTimer -= delta / 1000; if (toastTimer <= 0) $('toast').classList.remove('show'); }
+    const observedDelta = Math.max(0, ticker.elapsedMS); recordFrame(observedDelta);
+    frameMovementMs = frameGridMs = frameTargetingMs = frameProjectileMs = frameMaintenanceMs = frameCullingMs = frameSimSteps = frameDroppedMs = 0;
+    const delta = Math.min(100, observedDelta); const startSim = performance.now();
+    if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = 10; benchDeadline = performance.now() + 10000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples = []; benchSampleOverflow = 0; resetMetrics(); toast('10 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
+    if (!paused || stressMode) { accumulator += delta * (stressMode ? 1 : speed); let loops = 0; while (accumulator >= FIXED_MS && loops < 6) { simStep(FIXED_MS / 1000); accumulator -= FIXED_MS; loops++; } if (loops === 6) { const retained = Math.min(accumulator, FIXED_MS); frameDroppedMs += Math.max(0, accumulator - retained); accumulator = retained; } }
+    const cullMark = performance.now(); updateCull(); frameCullingMs += performance.now() - cullMark;
+    simMs = performance.now() - startSim; frameClock += observedDelta; lastHud += delta; if (toastTimer > 0) { toastTimer -= delta / 1000; if (toastTimer <= 0) $('toast').classList.remove('show'); }
     if (lastHud > 160) { updateHud(); lastHud = 0; }
     if (frameClock > 1000) { $('lab-detail').title = `Average frame ${metrics().avg.toFixed(2)} ms · Simulation ${simMs.toFixed(2)} ms · Renderer ${renderMs.toFixed(2)} ms · >33 ms ${metrics().pct33.toFixed(1)}%`; frameClock = 0; }
   });

@@ -1,36 +1,49 @@
-# Performance comparison
+# Performance measurements
 
-Live results from the public build. The required target workload is 5,000 enemies, 100 towers, and 1,000 active projectiles simultaneously. The 45 FPS / 33 ms target was **not met** in this browser run.
+The requirement is at least 45 FPS on 95% of frames and fewer than 5% of frames over 33 ms while **5,000 enemies, 100 towers, and 1,000 projectiles are active simultaneously**. The measured browser run below fails that target. Its environment is not sufficiently characterized to attribute the failure to the workload alone.
 
-## Test conditions
+## Visible deployed-browser run
 
-| Field | Value |
+| Field | Observed value |
 | --- | --- |
-| Browser/version | Chrome cloud browser; exact version unavailable |
-| Device/CPU/GPU | Not exposed by the browser environment |
-| Viewport / DPR | Browser screenshot 1,340 × 944; DPR unavailable |
-| Fixture | 5,000 enemies · 100 towers · 1,000 projectiles |
-| Warm-up / sample | 5 seconds / 10 seconds |
-| Repeats | 1 per configuration; 10 sampled frames per result |
-| Build | `c80285c00d6dd91c319454dcd82fbf545cc5e91b` |
+| Date | 2026-12-06 |
+| Page | Deployed Outpost 17 browser game |
+| Browser/device/GPU | Cloud browser; exact browser version, device, CPU/GPU unavailable |
+| Tab visibility/focus | Active visible page in the cloud browser UI; page visibility/focus APIs could not be read through this automation surface |
+| Viewport / DPR | Screenshot 1,340 × 944; DPR unavailable |
+| Fixture | 5,000 enemies · 100 towers · 1,000 projectiles; counts shown together in the live UI |
+| Warm-up / sample / repeats | 5 seconds / 10 seconds / one run per mode; 10 RAF samples per mode |
+| Source build | Deployed build did not expose a commit identifier; prior record identifies `c80285c00d6dd91c319454dcd82fbf545cc5e91b` for the same comparison |
 
-## Before/after results
+| Configuration | Average FPS | Frames ≤22.22 ms | Frames >33 ms | p95 RAF interval | Samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial implementation | 1 | 0% | 100% | 1,016.5 ms | 10 |
+| Baseline at 50% workload (2,500 / 50 / 500) | 1 | 0% | 100% | 1,016.5 ms | 10 |
+| + Spatial grid | 1 | 0% | 100% | 1,016.6 ms | 10 |
+| + Projectile and effect pools | 1 | 0% | 100% | 1,016.5 ms | 10 |
+| + Batched stress rendering | 1 | 0% | 100% | 1,016.5 ms | 10 |
 
-| Configuration | Enemies / towers / projectiles | Avg FPS | Frames ≥45 FPS | Frames >33 ms | p95 frame time | Median run / notes |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Initial implementation (baseline) | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | Avg frame 1,016.5 ms; 10 frames |
-| + Spatial grid | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | 0% change vs baseline; 10 frames |
-| + Projectile and effect pools | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | 0% change vs grid; 10 frames |
-| + Batched stress rendering | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | 0% change vs pools; 10 frames |
+For 10 samples, nearest-rank p95 is the maximum sample. The near-one-second cadence was reproduced in the visible cloud-browser run at both 100% and 50% workload. That load-independent cadence is strong evidence of browser/environment scheduling constraints in this run, though page visibility and focus APIs were unavailable to confirm the cause. It does not establish a foreground desktop hardware limit. The optimization steps showed no measurable delta in this environment.
 
-## Baseline breaking point
+## Automated headless software-rendering track
 
-At the first measured maximum workload (5,000 / 100 / 1,000), the baseline failed: 0% of sampled frames met 45 FPS and 100% exceeded 33 ms. A single 50% workload check (2,500 / 50 / 500) also failed in this environment. No passing workload was established, so the highest passing point is not yet known.
+| Status | Detail |
+| --- | --- |
+| Measurement | Blocked; no benchmark samples collected |
+| Cause | Playwright's bundled Chromium was absent. `/usr/bin/chromium` is a launcher whose target `/usr/lib/chromium/chromium` is missing. Playwright's official browser download endpoint returned HTTP 403 in this environment. |
+| Intended method | Headless Chromium with ANGLE SwiftShader; this is a reproducible software-WebGL comparison, separate from a visible hardware-accelerated run |
+| Runner | `npm run measure`; defaults to 3 repeats per mode and stores raw frame rows plus environment metadata at `artifacts/performance-results.json` |
 
-## 50-wave memory check
+## Acceptance and memory status
 
-Not measured. This browser environment did not expose a reliable heap metric, and a complete 50-wave memory profile was not run. No memory-stability claim is made.
+- **Full-load performance:** not met in the visible cloud-browser run. No passing workload has been established, so the maximum passing load is unknown.
+- **Instrumented phase timings:** added locally, but not yet measured in a browser. Instrumentation overhead is also unverified.
+- **Culling cleanup:** now runs once per rendered frame and skips per-enemy sprite checks in batched stress mode. This code change has not been performance-measured; the deployed browser results above predate it.
+- **Route-angle cache:** enemy orientation now reuses precomputed route-segment angles rather than calling `atan2` for every moving enemy each simulation step. This code change has not been performance-measured.
+- **Path-interpolation scratch result:** `pointAt` now reuses a private result object to avoid per-call object allocations in the enemy movement loop. This code change has not been performance-measured.
+- **50-wave memory profile:** not measured. No memory-stability claim is made.
+- **Optimizations:** no new simulation/render optimization was selected from the latest run because it produced no usable phase profile. The previous grid, pools, and enemy batching remain documented comparisons, not evidence of a target pass.
 
-## Interpretation
+## Next measurement gate
 
-The live browser run demonstrates the failure point visually and confirms that the stress fixture holds the exact entity counts. The measured frame pacing is unusable and the three implemented optimization steps did not improve it in this environment. The browser/device details and single 10-frame sample limit generalization; repeat on a foreground desktop browser with a known device before attributing the result to all hardware. The stated 45 FPS target remains unverified and currently unmet by the observed run.
+Run at least 600 foreground samples after a 5-second warm-up, with at least three repeats on a known, visible desktop browser/device. Keep the current cloud-browser and SwiftShader results separate. Record raw intervals, p50/p95/p99/max, percentage ≤22.22 ms, percentage >33 ms, phase timings, focus/visibility, exact build, and exact entity counts. Compare the previous source revision against the culling, angle-cache, and scratch-result changes under the same conditions, then optimize the next measured dominant phase.
