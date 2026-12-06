@@ -24,3 +24,17 @@ jobs:
         run: npm ci
       - name: Typecheck and build
         run: npm run build
+      - name: Install Chromium for browser smoke tests
+        run: npx playwright install --with-deps chromium
+      - name: Run production browser smoke tests
+        run: |
+          npm run preview -- --port 4173 > /tmp/tower-defense-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --silent --fail http://127.0.0.1:4173/ > /dev/null || { cat /tmp/tower-defense-preview.log; exit 1; }
+          npm run smoke
+          npm run smoke:cpu
