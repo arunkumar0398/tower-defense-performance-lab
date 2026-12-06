@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08111d" />
+    <meta name="description" content="Defend the frontier in a 50-wave tower defense campaign, then explore the limits in a live performance lab." />
+    <title>Outpost 17 — Tower Defense</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Outpost 17 home">
+          <span class="brand-mark"><span></span><span></span><span></span></span>
+          <span class="brand-name">OUTPOST <b>17</b></span>
+        </a>
+        <div class="header-center"><span class="live-dot"></span><span id="mode-label">FRONTIER CAMPAIGN</span></div>
+        <div class="header-actions">
+          <button class="icon-button" id="sound-toggle" title="Toggle sound" aria-label="Toggle sound">♫</button>
+          <button class="icon-button help-button" id="help-button" title="How to play" aria-label="How to play">?</button>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="battle-column" aria-label="Game board">
+          <div class="battle-heading">
+            <div>
+              <div class="eyebrow" id="sector-label">SECTOR 01 · THE GLASS FLATS</div>
+              <h1 id="screen-title">Hold the line<span>.</span></h1>
+            </div>
+            <div class="wave-pill"><span class="wave-pulse"></span><span id="wave-state">READY</span></div>
+          </div>
+
+          <div class="board-frame">
+            <div id="game-canvas" class="game-canvas" aria-label="Tower defense battlefield"></div>
+            <div class="canvas-topline">
+              <span><i class="signal-icon"></i> OUTPOST 17 <span class="muted">/ FRONTIER</span></span>
+              <span class="seed-label" id="seed-label">SEED 170617</span>
+            </div>
+            <div class="canvas-coordinates"><span>34° 08′ N</span><span>SECTOR A-17</span></div>
+            <div class="toast" id="toast" role="status" aria-live="polite"></div>
+          </div>
+
+          <div class="battle-footer">
+            <div class="objective"><span class="objective-icon">⌖</span><div><b>MISSION</b><span id="mission-text">Build a defense. Survive 50 waves.</span></div></div>
+            <div class="controls-hint"><kbd>SPACE</kbd> Pause <span class="hint-sep">·</span> <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Select tower</div>
+          </div>
+        </section>
+
+        <aside class="command-panel" aria-label="Command panel">
+          <section class="status-grid">
+            <div class="status-card health-card"><span class="status-label">OUTPOST INTEGRITY</span><div class="status-value"><strong id="health-value">20</strong><span> / 20</span><i class="health-mark">✦</i></div><div class="health-track"><span id="health-bar"></span></div></div>
+            <div class="status-card"><span class="status-label">SUPPLY CREDITS</span><div class="status-value gold-value"><i>◈</i><strong id="gold-value">420</strong></div><span class="status-caption">+ bounty per hostile</span></div>
+            <div class="status-card"><span class="status-label">WAVE PROGRESS</span><div class="status-value wave-value"><strong id="wave-value">0</strong><span> / 50</span></div><span class="status-caption" id="hostile-count">No hostiles detected</span></div>
+            <div class="status-card"><span class="status-label">ELIMINATIONS</span><div class="status-value score-value"><strong id="score-value">0000</strong><span> pts</span></div><span class="status-caption">Combat rating</span></div>
+          </section>
+
+          <section class="panel-section tower-section">
+            <div class="section-heading"><div><span class="eyebrow">DEPLOYMENT</span><h2>Defense systems</h2></div><span class="build-count" id="build-count">0 / 100</span></div>
+            <div class="tower-list">
+              <button class="tower-card selected" data-tower="pulse" aria-pressed="true">
+                <span class="tower-icon pulse-icon"><i></i></span><span class="tower-info"><b>Pulse Array</b><small>Rapid · single target</small></span><span class="tower-cost"><i>◈</i> 120</span>
+              </button>
+              <button class="tower-card" data-tower="mortar" aria-pressed="false">
+                <span class="tower-icon mortar-icon"><i></i></span><span class="tower-info"><b>Siege Mortar</b><small>Heavy · area burst</small></span><span class="tower-cost"><i>◈</i> 180</span>
+              </button>
+              <button class="tower-card" data-tower="cryo" aria-pressed="false">
+                <span class="tower-icon cryo-icon"><i></i></span><span class="tower-info"><b>Frost Beacon</b><small>Control · slows foes</small></span><span class="tower-cost"><i>◈</i> 150</span>
+              </button>
+            </div>
+            <div class="placement-note" id="placement-note"><span class="placement-cross">＋</span> Select a system, then place it off the route.</div>
+            <div class="selected-tower hidden" id="selected-tower-panel">
+              <div class="selected-tower-head"><div><span class="eyebrow">SELECTED INSTALLATION</span><b id="selected-tower-name">Pulse Array</b><small id="selected-tower-level">LEVEL 1 · READY</small></div><button class="tiny-close" id="deselect-tower" aria-label="Deselect tower">×</button></div>
+              <div class="selected-actions"><button class="action-button upgrade-button" id="upgrade-button"><span>UPGRADE</span><b id="upgrade-cost">◈ 150</b></button><button class="action-button sell-button" id="sell-button"><span>SELL</span><b id="sell-value">◈ 60</b></button></div>
+            </div>
+          </section>
+
+          <section class="panel-section wave-section">
+            <div class="section-heading wave-heading"><div><span class="eyebrow">OPERATIONS</span><h2>Battle control</h2></div><span class="speed-label">SIM RATE</span></div>
+            <div class="control-row"><button class="primary-button" id="wave-button"><span class="play-symbol">▶</span><span id="wave-button-label">Begin wave 1</span><kbd>↵</kbd></button><button class="round-control" id="pause-button" aria-label="Pause game" title="Pause (Space)">Ⅱ</button><button class="round-control" id="restart-button" aria-label="Restart campaign" title="Restart">↻</button></div>
+            <div class="speed-controls" role="group" aria-label="Game speed"><button data-speed="1" class="speed-button active">1×</button><button data-speed="2" class="speed-button">2×</button><button data-speed="3" class="speed-button">3×</button><span class="speed-divider"></span><span id="speed-caption">TACTICAL</span></div>
+          </section>
+
+          <section class="panel-section benchmark-section">
+            <div class="section-heading"><div><span class="eyebrow">ENGINE ROOM</span><h2>Performance lab</h2></div><span class="lab-tag">LIVE</span></div>
+            <p class="lab-copy">Same battlefield. Same load. Compare the baseline to each optimization.</p>
+            <div class="lab-stats"><div><b id="fps-value">—</b><span>FPS</span></div><div><b id="frame-value">—</b><span>FRAME MS</span></div><div><b id="pass-value">—</b><span>≥45 FPS</span></div></div>
+            <div class="lab-bar"><span id="lab-bar-fill"></span></div>
+            <div class="load-controls"><span>WORKLOAD</span><button id="load-down" aria-label="Reduce workload">−</button><b id="load-level">100%</b><button id="load-up" aria-label="Increase workload">＋</button></div>
+            <div class="lab-controls"><button id="benchmark-button" class="lab-button">Start baseline</button><button id="next-optimization" class="lab-button secondary" disabled>Next optimization</button></div>
+            <div class="lab-detail" id="lab-detail">Baseline · 0 enemies · 0 towers · 0 projectiles</div>
+            <div class="optimization-steps"><span class="step active" id="step-0">0 Baseline</span><span class="step" id="step-1">1 Grid</span><span class="step" id="step-2">2 Pool</span><span class="step" id="step-3">3 Cull</span></div>
+          </section>
+          <footer class="panel-footer"><span>OUTPOST 17</span><span>BUILD 0.1.0 · LOCAL SIMULATION</span></footer>
+        </aside>
+      </main>
+
+      <div class="modal-backdrop hidden" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-card"><button id="modal-close" class="modal-close" aria-label="Close">×</button><span class="eyebrow">FIELD MANUAL</span><h2 id="modal-title">Defend the frontier.</h2><p>Hostile units follow the illuminated route toward your outpost. Place defense systems beside the route, earn credits for every elimination, and survive all 50 waves.</p><div class="manual-grid"><div><b>01 / PLACE</b><span>Choose a tower, then click an open tile. Towers cannot overlap the route.</span></div><div><b>02 / IMPROVE</b><span>Select a deployed tower to upgrade or sell it.</span></div><div><b>03 / ADAPT</b><span>Pulse handles crowds, Mortar hits clusters, Frost slows heavy units.</span></div><div><b>04 / CONTROL</b><span>Pause with Space. Change simulation speed with 1×, 2×, or 3×.</span></div></div><button id="manual-start" class="primary-button modal-primary">Understood</button></div></div>
+      <div class="end-overlay hidden" id="end-overlay"><div class="end-card"><span class="eyebrow" id="end-eyebrow">CAMPAIGN COMPLETE</span><h2 id="end-title">The frontier holds.</h2><p id="end-copy">Fifty waves repelled. Outpost 17 is secure.</p><div class="end-score"><span>FINAL SCORE</span><b id="end-score">0000</b></div><button class="primary-button" id="end-restart">Deploy again</button></div></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
