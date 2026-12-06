@@ -79,3 +79,19 @@ The previous experiment is preserved above. This separate run changes the render
 | CPU Canvas | 3 | 881 | 58.67 | 16.80 | 97.73% | 2.27% | 901 | 0 | Pass |
 
 The browser smoke test observed a changing stress bitmap, the exact full-load counts, and a working help control during the stress run (one click-to-visible automation observation, 48 ms, not a latency benchmark). Reset returned to the normal renderer and wave 1 spawned. The standard production smoke test passed as well. No conclusions about other hardware, normal-play peak memory, or official test acceptance follow from this run. The accelerated campaign heap diagnostic above is unchanged; those measurements predate the CPU stress view. The live deployment was not changed by this experiment.
+
+## Latest visible benchmark-control run (December 6, 2026)
+
+- Tested the deployed game in the visible cloud browser at the full fixture: **5,000 active enemies, 100 towers, and 1,000 projectiles**. The Engine Room counted all three simultaneously.
+- Warm-up was 5 seconds; each measurement window was 15 seconds; one run per configuration. The browser surface did not expose browser version, CPU/GPU, DPR, or page visibility/focus APIs.
+- This is a live cloud-browser observation, not a valid desktop acceptance run. Each stage produced only 35–39 animation-frame samples, far below the 600-sample validity floor used by the software runner. The same approximate one-second frame cadence appeared across all stages, so this run cannot attribute a gain or loss to a particular optimization.
+- The UI reported 0% of frames at or below 22.22 ms and 100% over 33 ms in all four configurations. It is not directly comparable with the headless SwiftShader and CPU Canvas diagnostics above.
+
+| Cumulative configuration | Samples | p95 RAF interval | p99 RAF interval | ≤22.22 ms | >33 ms | UI comparison vs previous |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 35 | 1,016.5 ms | 1,033.1 ms | 0% | 100% | — |
+| + Spatial grid | 38 | 1,016.5 ms | 1,016.6 ms | 0% | 100% | -11% |
+| + Projectile and effect pools | 39 | 1,016.5 ms | 1,099.8 ms | 0% | 100% | +3% |
+| + Batched stress rendering | 39 | 1,016.5 ms | 1,016.6 ms | 0% | 100% | -5% |
+
+The browser was visibly on the deployed game and its gameplay flow was also exercised: a Pulse Array was placed, wave 1 was started, one enemy appeared, and campaign restart returned the board to READY. These checks establish that the deployed UI and basic controls worked; they do not satisfy the stress performance gate or validate user input latency under load. The face-and-voice demo video remains to be recorded by the project owner.
