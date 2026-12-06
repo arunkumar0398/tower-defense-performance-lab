@@ -37,6 +37,12 @@ Open the local address printed by Vite. Build the production bundle with `npm ru
 
 The player starts with 420 supply credits and 20 outpost integrity. A wave is started manually after setup; clearing it grants a supply bonus. Enemies grant bounty on elimination. Tower upgrades stop at level 4. Selling returns a portion of the installation and upgrade value. Enemy health, speed, and mix scale over 50 waves.
 
+## Balance and progression decisions
+
+- **Opening economy:** Start with 420 credits and 20 integrity. The three tower costs (120, 180, and 150) let players choose different opening coverage. Waves start on player command, and clearing a wave awards credits so the player gets a build interval.
+- **Tower progression:** Upgrades use each tower's base upgrade price, then add 120 credits for each successive level. Level 4 is the cap. Selling returns a partial value based on the tower's base cost and level; it recovers resources for repositioning without refunding the full installation.
+- **Wave scaling:** Enemy health rises by 10.5% per wave and speed by 1.2% per wave; bounty increases by one credit for each five waves, while the enemy mix changes over the 50-wave campaign. This keeps the route and rules compact while increasing pressure over time.
+
 ## Performance approach
 
 The first implementation is retained as **Baseline** in the Engine Room. It uses full enemy scans for tower acquisition and does not reuse projectile/effect objects or hide full-health bars. The subsequent modes turn on one optimization group at a time:
