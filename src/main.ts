@@ -15,6 +15,7 @@ const WORLD_W = 1200;
 const WORLD_H = 760;
 const MAX_TOWERS = 100;
 const FIXED_MS = 1000 / 60;
+const STEP_EPSILON_MS = 1e-7;
 const PATH: Point[] = [
   { x: -30, y: 315 }, { x: 150, y: 315 }, { x: 150, y: 155 }, { x: 355, y: 155 },
   { x: 355, y: 535 }, { x: 590, y: 535 }, { x: 590, y: 245 }, { x: 835, y: 245 },
@@ -208,7 +209,7 @@ function frameBudget(observedDeltaMs: number, accumulatedMs: number, timeScale: 
   const accepted = Math.min(100, observed);
   let accumulatorMs = Math.max(0, accumulatedMs) + accepted * Math.max(0, timeScale);
   let steps = 0;
-  while (accumulatorMs >= FIXED_MS && steps < 6) { accumulatorMs -= FIXED_MS; steps++; }
+  while (accumulatorMs + STEP_EPSILON_MS >= FIXED_MS && steps < 6) { accumulatorMs = Math.max(0, accumulatorMs - FIXED_MS); steps++; }
   let droppedMs = (observed - accepted) * Math.max(0, timeScale);
   if (steps === 6 && accumulatorMs > FIXED_MS) {
     droppedMs += accumulatorMs - FIXED_MS;
