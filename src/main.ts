@@ -32,6 +32,10 @@ const ENEMY: Record<EnemyKind, { hp: number; speed: number; radius: number; boun
 };
 const STRESS_COLOR: Record<EnemyKind, number> = { scout: 0xd9e8c1, runner: 0xef8c79, brute: 0xb997ed, warden: 0x82c8ee };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const perfVariant = new URLSearchParams(window.location.search).get('tdPerf') ?? 'all';
+const optimizeCullCadence = perfVariant === 'cull' || perfVariant === 'all';
+const optimizeRouteAngles = perfVariant === 'angles' || perfVariant === 'all';
+const optimizePathAllocations = perfVariant === 'scratch' || perfVariant === 'all';
 const canvasHost = $('game-canvas');
 const app = new Application();
 const world = new Container();
@@ -176,15 +180,17 @@ function pathMetrics() {
 const PATH_METRICS = pathMetrics();
 const PATH_SEGMENT_ANGLES = new Float32Array(PATH.length);
 for (let i = 1; i < PATH.length; i++) PATH_SEGMENT_ANGLES[i] = Math.atan2(PATH[i].y - PATH[i - 1].y, PATH[i].x - PATH[i - 1].x);
-const pointAtResult = { x: 0, y: 0, segment: 1 };
-function pointAt(distance: number, fromSegment = 1) {
+const pointAtResult = { point: { x: 0, y: 0 }, segment: 1 };
+function pointAt(distance: number, fromSegment = 1): { point: Point; segment: number } {
   let seg = Math.max(1, Math.min(fromSegment, PATH.length - 1));
   while (seg < PATH.length - 1 && distance >= PATH_METRICS.cumulative[seg]) seg++;
   while (seg > 1 && distance < PATH_METRICS.cumulative[seg - 1]) seg--;
   const a = PATH[seg - 1], b = PATH[seg], span = PATH_METRICS.cumulative[seg] - PATH_METRICS.cumulative[seg - 1];
   const t = Math.max(0, Math.min(1, (distance - PATH_METRICS.cumulative[seg - 1]) / span));
-  // All callers consume this scratch result immediately; reusing it avoids two short-lived objects per moving enemy.
-  pointAtResult.x = a.x + (b.x - a.x) * t; pointAtResult.y = a.y + (b.y - a.y) * t; pointAtResult.segment = seg;
+  const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+  if (!optimizePathAllocations) return { point: { x, y }, segment: seg };
+  // Callers consume this private scratch result immediately, avoiding two short-lived objects per movement step.
+  pointAtResult.point.x = x; pointAtResult.point.y = y; pointAtResult.segment = seg;
   return pointAtResult;
 }
 function createEnemySprite(kind: EnemyKind): Sprite { const s = new Sprite(enemyTextures[kind]); s.anchor.set(.5); s.width = s.height = ENEMY[kind].radius * 2.1; s.eventMode = 'none'; return s; }
@@ -199,7 +205,7 @@ function spawnEnemy(kind: EnemyKind, progress = 0): Enemy {
   }
   const spriteMode = !stressMode || !useBatchedStress;
   if (spriteMode) { e.sprite.visible = true; e.healthSprite.visible = true; if (e.sprite.parent !== enemyLayer) enemyLayer.addChild(e.sprite); if (e.healthSprite.parent !== enemyLayer) enemyLayer.addChild(e.healthSprite); }
-  const p = pointAt(progress); e.x = p.x; e.y = p.y; e.segment = p.segment;
+  const p = pointAt(progress); e.x = p.point.x; e.y = p.point.y; e.segment = p.segment;
   if (stressMode && useBatchedStress && !e.stressParticle) { e.stressParticle = new Particle({ texture: Texture.WHITE, x: e.x, y: e.y, scaleX: config.radius * 1.35, scaleY: config.radius * 1.35, anchorX: .5, anchorY: .5, tint: STRESS_COLOR[kind] }); stressEnemyLayer.addParticle(e.stressParticle); }
   enemies.push(e); return e;
 }
@@ -294,12 +300,12 @@ function updateEnemies(dt: number) {
     if (e.slowTimer > 0) { e.slowTimer -= dt; if (e.slowTimer <= 0) e.slowFactor = 1; }
     e.progress += e.speed * e.slowFactor * dt;
     if (e.progress >= PATH_METRICS.total) {
-      if (stressMode) { e.progress = 0; e.segment = 1; const start = pointAt(0); e.x = start.x; e.y = start.y; if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; } }
+      if (stressMode) { e.progress = 0; e.segment = 1; const start = pointAt(0); e.x = start.point.x; e.y = start.point.y; if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; } }
       else removeEnemy(e, true);
       continue;
     }
-    const loc = pointAt(e.progress, e.segment); e.x = loc.x; e.y = loc.y; e.segment = loc.segment;
-    const angle = PATH_SEGMENT_ANGLES[e.segment];
+    const loc = pointAt(e.progress, e.segment); e.x = loc.point.x; e.y = loc.point.y; e.segment = loc.segment;
+    const angle = optimizeRouteAngles ? PATH_SEGMENT_ANGLES[e.segment] : Math.atan2(PATH[e.segment].y - PATH[e.segment - 1].y, PATH[e.segment].x - PATH[e.segment - 1].x);
     if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; e.stressParticle.rotation = angle; }
     else { e.sprite.position.set(e.x, e.y); e.sprite.rotation = angle; if (!useCull || e.hp < e.maxHp) { e.healthSprite.position.set(e.x, e.y - e.radius - 7); e.healthSprite.width = 23 * Math.max(0, e.hp / e.maxHp); e.healthSprite.tint = e.hp / e.maxHp > .55 ? 0x91e3aa : e.hp / e.maxHp > .25 ? 0xf1ca72 : 0xec8275; } if (e.slowTimer > 0) e.sprite.alpha = .64 + Math.sin(elapsed * 12) * .12; else e.sprite.alpha = 1; }
   }
@@ -341,10 +347,10 @@ function compactEnemies() {
   enemies.length = write;
 }
 function updateCull() {
-  if (!useCull) return;
+  if (!useCull) { if (!optimizeCullCadence) { for (const e of enemies) { e.sprite.renderable = true; e.healthSprite.renderable = true; } for (const p of projectiles) p.sprite.renderable = true; } return; }
   const left = -viewOffsetX / viewportScale, top = -viewOffsetY / viewportScale, right = left + canvasHost.clientWidth / viewportScale, bottom = top + canvasHost.clientHeight / viewportScale, pad = 36;
   // The stress ParticleContainer does not render these per-enemy sprites, so visiting them here is wasted CPU work.
-  if (!useBatchedStress) for (const e of enemies) { const visible = e.x > left - pad && e.x < right + pad && e.y > top - pad && e.y < bottom + pad; e.sprite.renderable = visible; e.healthSprite.renderable = visible && e.hp < e.maxHp; }
+  if (!optimizeCullCadence || !useBatchedStress) for (const e of enemies) { const visible = e.x > left - pad && e.x < right + pad && e.y > top - pad && e.y < bottom + pad; e.sprite.renderable = visible; e.healthSprite.renderable = visible && e.hp < e.maxHp; }
   for (const p of projectiles) p.sprite.renderable = p.x > left - pad && p.x < right + pad && p.y > top - pad && p.y < bottom + pad;
 }
 function simStep(dt: number) {
@@ -356,6 +362,7 @@ function simStep(dt: number) {
   mark = performance.now(); updateTowers(dt); frameTargetingMs += performance.now() - mark;
   mark = performance.now(); updateProjectiles(dt); frameProjectileMs += performance.now() - mark;
   mark = performance.now(); compactProjectiles(); updateEffects(dt); compactEnemies(); updateStress(dt); frameMaintenanceMs += performance.now() - mark;
+  if (!optimizeCullCadence) { mark = performance.now(); updateCull(); frameCullingMs += performance.now() - mark; }
 }
 
 function resetMetrics() { totalFrames = 0; over33 = 0; atLeast45 = 0; recentFrameTimes.fill(0); frameIndex = 0; sampleCount = 0; frameClock = 0; }
@@ -392,6 +399,7 @@ function finishBenchMeasurement() {
   focused: document.hasFocus(),
   results: benchResults.map(result => result ? { ...result } : null),
 });
+(window as unknown as { __towerDefenseBenchStart?: (step: number, multiplier: number) => void }).__towerDefenseBenchStart = applyBenchmarkStep;
 function updatePerfHud() {
   const m = metrics(); $('fps-value').textContent = sampleCount ? Math.round(m.fps).toString() : '—'; $('frame-value').textContent = sampleCount ? `${m.avg.toFixed(1)}` : '—'; $('pass-value').textContent = sampleCount ? `${m.pct45.toFixed(0)}%` : '—'; $('lab-bar-fill').style.width = `${Math.max(0, Math.min(100, m.pct45))}%`;
   const phase = benchPhase === 'warmup' ? `Warm-up ${benchCountdown.toFixed(1)}s` : benchPhase === 'measure' ? `Live sample ${benchCountdown.toFixed(1)}s` : benchPhase === 'done' ? `15s result · ${benchResults[benchStep]?.frames ?? 0} frames` : 'Live';
@@ -482,7 +490,7 @@ async function start() {
     const delta = Math.min(100, observedDelta); const startSim = performance.now();
     if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = BENCH_MEASUREMENT_MS / 1000; benchDeadline = performance.now() + BENCH_MEASUREMENT_MS; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples = []; benchSampleOverflow = 0; resetMetrics(); toast('15 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
     if (!paused || stressMode) { accumulator += delta * (stressMode ? 1 : speed); let loops = 0; while (accumulator >= FIXED_MS && loops < 6) { simStep(FIXED_MS / 1000); accumulator -= FIXED_MS; loops++; } if (loops === 6) { const retained = Math.min(accumulator, FIXED_MS); frameDroppedMs += Math.max(0, accumulator - retained); accumulator = retained; } }
-    const cullMark = performance.now(); updateCull(); frameCullingMs += performance.now() - cullMark;
+    if (optimizeCullCadence) { const cullMark = performance.now(); updateCull(); frameCullingMs += performance.now() - cullMark; }
     simMs = performance.now() - startSim; frameClock += observedDelta; lastHud += delta; if (toastTimer > 0) { toastTimer -= delta / 1000; if (toastTimer <= 0) $('toast').classList.remove('show'); }
     if (lastHud > 160) { updateHud(); lastHud = 0; }
     if (frameClock > 1000) { $('lab-detail').title = `Average frame ${metrics().avg.toFixed(2)} ms · Simulation ${simMs.toFixed(2)} ms · Renderer ${renderMs.toFixed(2)} ms · >33 ms ${metrics().pct33.toFixed(1)}%`; frameClock = 0; }

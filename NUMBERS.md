@@ -42,9 +42,10 @@ For 10 samples, nearest-rank p95 is the maximum sample. The near-one-second cade
 - **Culling cleanup:** now runs once per rendered frame and skips per-enemy sprite checks in batched stress mode. This code change has not been performance-measured; the deployed browser results above predate it.
 - **Route-angle cache:** enemy orientation now reuses precomputed route-segment angles rather than calling `atan2` for every moving enemy each simulation step. This code change has not been performance-measured.
 - **Path-interpolation scratch result:** `pointAt` now reuses a private result object to avoid per-call object allocations in the enemy movement loop. This code change has not been performance-measured.
+- **Isolated A/B controls:** the local build accepts `tdPerf=base|cull|angles|scratch|all`; the runner accepts `BENCH_VARIANTS` and `BENCH_STEPS` so these changes can be compared at the same stress mode. No valid comparison has run yet.
 - **50-wave memory profile:** not measured. No memory-stability claim is made.
 - **Optimizations:** no new simulation/render optimization was selected from the latest run because it produced no usable phase profile. The previous grid, pools, and enemy batching remain documented comparisons, not evidence of a target pass.
 
 ## Next measurement gate
 
-Run at least 600 foreground samples after a 5-second warm-up, with at least three repeats on a known, visible desktop browser/device. Keep the current cloud-browser and SwiftShader results separate. Record raw intervals, p50/p95/p99/max, percentage ≤22.22 ms, percentage >33 ms, phase timings, focus/visibility, exact build, and exact entity counts. Compare the previous source revision against the culling, angle-cache, and scratch-result changes under the same conditions, then optimize the next measured dominant phase.
+Run at least 600 foreground samples after a 5-second warm-up, with at least three repeats on a known, visible desktop browser/device. Keep the current cloud-browser and SwiftShader results separate. For isolated changes, run `BENCH_VARIANTS=base,cull,angles,scratch,all BENCH_STEPS=3`; record raw intervals, p50/p95/p99/max, percentage ≤22.22 ms, percentage >33 ms, phase timings, focus/visibility, exact build, and exact entity counts. Optimize the next dominant phase only after comparing those variants under identical conditions.
