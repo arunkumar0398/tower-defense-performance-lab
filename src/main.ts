@@ -1,11 +1,11 @@
-import { Application, Container, Sprite, Texture, Graphics } from 'pixi.js';
+import { Application, Container, Sprite, Texture, Graphics, Particle, ParticleContainer } from 'pixi.js';
 import './style.css';
 
 type TowerKind = 'pulse' | 'mortar' | 'cryo';
 type EnemyKind = 'scout' | 'runner' | 'brute' | 'warden';
 type Point = { x: number; y: number };
 type Tower = { id: number; kind: TowerKind; x: number; y: number; level: number; cooldown: number; sprite: Sprite; sold: boolean };
-type Enemy = { kind: EnemyKind; x: number; y: number; hp: number; maxHp: number; speed: number; progress: number; segment: number; slowTimer: number; slowFactor: number; radius: number; sprite: Sprite; healthSprite: Sprite; active: boolean; bounty: number; id: number };
+type Enemy = { kind: EnemyKind; x: number; y: number; hp: number; maxHp: number; speed: number; progress: number; segment: number; slowTimer: number; slowFactor: number; radius: number; sprite: Sprite; healthSprite: Sprite; stressParticle: Particle | null; active: boolean; bounty: number; id: number };
 type Projectile = { x: number; y: number; vx: number; vy: number; speed: number; damage: number; target: Enemy | null; towerKind: TowerKind; splash: number; slow: number; slowDuration: number; life: number; sprite: Sprite; active: boolean };
 type BenchResult = { avg: number; fps: number; pct45: number; pct33: number; p95: number; max: number; frames: number };
 
@@ -29,11 +29,13 @@ const ENEMY: Record<EnemyKind, { hp: number; speed: number; radius: number; boun
   brute: { hp: 260, speed: 34, radius: 14, bounty: 25, color: '#c5a4f5', label: 'Brute' },
   warden: { hp: 160, speed: 43, radius: 12, bounty: 22, color: '#82c8ee', label: 'Warden' },
 };
+const STRESS_COLOR: Record<EnemyKind, number> = { scout: 0xd9e8c1, runner: 0xef8c79, brute: 0xb997ed, warden: 0x82c8ee };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvasHost = $('game-canvas');
 const app = new Application();
 const world = new Container();
 const enemyLayer = new Container();
+const stressEnemyLayer = new ParticleContainer({ texture: Texture.WHITE, dynamicProperties: { position: true, rotation: true, color: true } });
 const projectileLayer = new Container();
 const towerLayer = new Container();
 const effectLayer = new Container();
@@ -73,10 +75,10 @@ let seed = 170617;
 let placementMode = true;
 let stressMode = false;
 let stressMultiplier = 1;
-let stressRefillTimer = 0;
 let benchStep = 0;
 let benchPhase: 'idle' | 'warmup' | 'measure' | 'done' = 'idle';
 let benchCountdown = 0;
+let benchDeadline = 0;
 let benchSampleCount = 0;
 let benchAt45 = 0;
 let benchOver33 = 0;
@@ -85,6 +87,7 @@ const benchResults: Array<BenchResult | null> = [null, null, null, null];
 let useSpatialGrid = true;
 let usePool = true;
 let useCull = true;
+let useBatchedStress = false;
 let accumulator = 0;
 let frameClock = 0;
 let totalFrames = 0;
@@ -172,16 +175,22 @@ function createHealthSprite(): Sprite { const s = new Sprite(Texture.WHITE); s.a
 function spawnEnemy(kind: EnemyKind, progress = 0): Enemy {
   const config = ENEMY[kind];
   let e: Enemy;
-  if (usePool && enemyPool.length) { e = enemyPool.pop()!; e.kind = kind; e.maxHp = config.hp * (1 + Math.max(0, wave - 1) * .105); e.hp = e.maxHp; e.speed = config.speed * (1 + Math.max(0, wave - 1) * .012); e.progress = progress; e.segment = 1; e.slowTimer = 0; e.slowFactor = 1; e.radius = config.radius; e.active = true; e.bounty = config.bounty + Math.floor(wave / 5); e.sprite.texture = enemyTextures[kind]; e.sprite.width = e.sprite.height = config.radius * 2.1; e.sprite.visible = true; e.healthSprite.visible = true; }
-  else { const sprite = enemySpritePool.pop() ?? createEnemySprite(kind), healthSprite = healthSpritePool.pop() ?? createHealthSprite(); sprite.texture = enemyTextures[kind]; sprite.visible = true; healthSprite.visible = true; e = { kind, x: 0, y: 0, hp: config.hp, maxHp: config.hp, speed: config.speed, progress, segment: 1, slowTimer: 0, slowFactor: 1, radius: config.radius, sprite, healthSprite, active: true, bounty: config.bounty, id: ++enemyId }; enemyLayer.addChild(sprite); enemyLayer.addChild(healthSprite); }
+  if (usePool && enemyPool.length) {
+    e = enemyPool.pop()!; e.kind = kind; e.maxHp = config.hp * (1 + Math.max(0, wave - 1) * .105); e.hp = e.maxHp; e.speed = config.speed * (1 + Math.max(0, wave - 1) * .012); e.progress = progress; e.segment = 1; e.slowTimer = 0; e.slowFactor = 1; e.radius = config.radius; e.active = true; e.bounty = config.bounty + Math.floor(wave / 5); e.sprite.texture = enemyTextures[kind]; e.sprite.width = e.sprite.height = config.radius * 2.1; e.sprite.visible = !stressMode || !useBatchedStress; e.healthSprite.visible = !stressMode || !useBatchedStress; e.stressParticle = null;
+  } else {
+    const sprite = enemySpritePool.pop() ?? createEnemySprite(kind), healthSprite = healthSpritePool.pop() ?? createHealthSprite(); sprite.texture = enemyTextures[kind]; sprite.visible = !stressMode || !useBatchedStress; healthSprite.visible = !stressMode || !useBatchedStress; e = { kind, x: 0, y: 0, hp: config.hp, maxHp: config.hp, speed: config.speed, progress, segment: 1, slowTimer: 0, slowFactor: 1, radius: config.radius, sprite, healthSprite, stressParticle: null, active: true, bounty: config.bounty, id: ++enemyId }; if (!stressMode || !useBatchedStress) { enemyLayer.addChild(sprite); enemyLayer.addChild(healthSprite); }
+  }
+  const spriteMode = !stressMode || !useBatchedStress;
+  if (spriteMode) { e.sprite.visible = true; e.healthSprite.visible = true; if (e.sprite.parent !== enemyLayer) enemyLayer.addChild(e.sprite); if (e.healthSprite.parent !== enemyLayer) enemyLayer.addChild(e.healthSprite); }
   const p = pointAt(progress); e.x = p.point.x; e.y = p.point.y; e.segment = p.segment;
+  if (stressMode && useBatchedStress && !e.stressParticle) { e.stressParticle = new Particle({ texture: Texture.WHITE, x: e.x, y: e.y, scaleX: config.radius * 1.35, scaleY: config.radius * 1.35, anchorX: .5, anchorY: .5, tint: STRESS_COLOR[kind] }); stressEnemyLayer.addParticle(e.stressParticle); }
   enemies.push(e); return e;
 }
 function removeEnemy(enemy: Enemy, leaked = false) {
   if (!enemy.active) return; enemy.active = false;
   if (leaked) { if (!stressMode) { health = Math.max(0, health - (enemy.kind === 'brute' ? 2 : 1)); updateHealth(); if (health <= 0) finishGame(false); } }
   else { score += Math.round(enemy.bounty * 10); gold += enemy.bounty; updateEconomy(); }
-  enemy.sprite.visible = false; enemy.healthSprite.visible = false;
+  enemy.sprite.visible = false; enemy.healthSprite.visible = false; if (enemy.stressParticle) enemy.stressParticle.scaleX = enemy.stressParticle.scaleY = 0;
 }
 function createProjectileSprite(kind: TowerKind): Sprite { const s = new Sprite(bulletTexture[kind]); s.anchor.set(.5); s.width = s.height = kind === 'mortar' ? 22 : 15; s.eventMode = 'none'; return s; }
 function fire(tower: Tower, target: Enemy) {
@@ -192,7 +201,17 @@ function fire(tower: Tower, target: Enemy) {
   else { const sprite = projectileSpritePool.pop() ?? createProjectileSprite(tower.kind); sprite.texture = bulletTexture[tower.kind]; sprite.visible = true; projectileLayer.addChild(sprite); p = { x: tower.x, y: tower.y, vx: dx / length, vy: dy / length, speed: tower.kind === 'mortar' ? 300 : 440, damage: cfg.damage * (1 + (tower.level - 1) * .42), target, towerKind: tower.kind, splash: cfg.splash * (1 + (tower.level - 1) * .16), slow: cfg.slow, slowDuration: cfg.slowDuration, life: 2, sprite, active: true }; }
   projectiles.push(p);
 }
-function retireProjectile(p: Projectile) { p.active = false; p.sprite.visible = false; p.target = null; if (usePool) projectilePool.push(p); else projectileSpritePool.push(p.sprite); const i = projectiles.indexOf(p); if (i >= 0) projectiles.splice(i, 1); }
+function retireProjectile(p: Projectile) { if (!p.active) return; p.active = false; p.sprite.visible = false; p.target = null; }
+function compactProjectiles() {
+  let write = 0;
+  for (let read = 0; read < projectiles.length; read++) {
+    const projectile = projectiles[read];
+    if (projectile.active) projectiles[write++] = projectile;
+    else if (usePool) projectilePool.push(projectile);
+    else projectileSpritePool.push(projectile.sprite);
+  }
+  projectiles.length = write;
+}
 
 function buildGrid() {
   gridHeads.fill(-1);
@@ -258,18 +277,17 @@ function updateEnemies(dt: number) {
     if (e.slowTimer > 0) { e.slowTimer -= dt; if (e.slowTimer <= 0) e.slowFactor = 1; }
     e.progress += e.speed * e.slowFactor * dt;
     if (e.progress >= PATH_METRICS.total) {
-      if (stressMode) { e.progress = 0; e.segment = 1; const start = pointAt(0); e.x = start.point.x; e.y = start.point.y; e.sprite.position.set(e.x, e.y); e.healthSprite.position.set(e.x, e.y - e.radius - 7); }
+      if (stressMode) { e.progress = 0; e.segment = 1; const start = pointAt(0); e.x = start.point.x; e.y = start.point.y; if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; } }
       else removeEnemy(e, true);
       continue;
     }
     const loc = pointAt(e.progress, e.segment); e.x = loc.point.x; e.y = loc.point.y; e.segment = loc.segment;
-    e.sprite.position.set(e.x, e.y); e.sprite.rotation = Math.atan2(PATH[e.segment].y - PATH[e.segment - 1].y, PATH[e.segment].x - PATH[e.segment - 1].x);
-    if (!useCull || e.hp < e.maxHp) { e.healthSprite.position.set(e.x, e.y - e.radius - 7); e.healthSprite.width = 23 * Math.max(0, e.hp / e.maxHp); e.healthSprite.tint = e.hp / e.maxHp > .55 ? 0x91e3aa : e.hp / e.maxHp > .25 ? 0xf1ca72 : 0xec8275; }
-    if (e.slowTimer > 0) e.sprite.alpha = .64 + Math.sin(elapsed * 12) * .12; else e.sprite.alpha = 1;
+    const angle = Math.atan2(PATH[e.segment].y - PATH[e.segment - 1].y, PATH[e.segment].x - PATH[e.segment - 1].x);
+    if (e.stressParticle) { e.stressParticle.x = e.x; e.stressParticle.y = e.y; e.stressParticle.rotation = angle; }
+    else { e.sprite.position.set(e.x, e.y); e.sprite.rotation = angle; if (!useCull || e.hp < e.maxHp) { e.healthSprite.position.set(e.x, e.y - e.radius - 7); e.healthSprite.width = 23 * Math.max(0, e.hp / e.maxHp); e.healthSprite.tint = e.hp / e.maxHp > .55 ? 0x91e3aa : e.hp / e.maxHp > .25 ? 0xf1ca72 : 0xec8275; } if (e.slowTimer > 0) e.sprite.alpha = .64 + Math.sin(elapsed * 12) * .12; else e.sprite.alpha = 1; }
   }
 }
 function updateTowers(dt: number) {
-  if (useSpatialGrid) buildGrid();
   for (const tower of towers) {
     if (tower.sold) continue; tower.cooldown -= dt; if (tower.cooldown > 0) continue;
     const target = findTarget(tower); if (!target) continue; fire(tower, target); tower.cooldown = TOWERS[tower.kind].rate * Math.pow(.91, tower.level - 1);
@@ -286,18 +304,14 @@ function updateProjectiles(dt: number) {
 }
 function spawnFx(x: number, y: number, kind: string) { const reusable = usePool ? fxPool.pop() : undefined; const sprite = reusable?.sprite ?? new Sprite(fxTexture); sprite.anchor.set(.5); sprite.position.set(x, y); sprite.width = sprite.height = 24; sprite.alpha = .8; sprite.visible = true; effectLayer.addChild(sprite); currentFx.push({ x, y, life: kind === 'frost' ? .28 : .36, sprite, kind }); }
 function updateEffects(dt: number) { for (let i = currentFx.length - 1; i >= 0; i--) { const fx = currentFx[i]; fx.life -= dt; const scale = 1 + (1 - Math.max(0, fx.life) / .36) * 2.2; fx.sprite.width = fx.sprite.height = 22 * scale; fx.sprite.alpha = Math.max(0, fx.life / .36); if (fx.life <= 0) { effectLayer.removeChild(fx.sprite); if (usePool) { fx.sprite.visible = false; fxPool.push({ sprite: fx.sprite, kind: fx.kind }); } else fx.sprite.destroy(); currentFx.splice(i, 1); } } }
-function updateStress(dt: number) {
+function updateStress(_dt: number) {
   if (!stressMode) return;
   // Keep the fixture at its requested live count while every unit still moves, takes damage, and renders normally.
-  stressRefillTimer -= dt;
-  if (stressRefillTimer <= 0) {
-    const targetEnemies = 5000 * stressMultiplier;
-    while (enemies.length < targetEnemies) { const i = enemies.length; const enemy = spawnEnemy((i % 23 === 0 ? 'brute' : i % 17 === 0 ? 'warden' : i % 7 === 0 ? 'runner' : 'scout'), (i / Math.max(1, targetEnemies)) * PATH_METRICS.total); enemy.maxHp = enemy.hp = 100000; }
-    const targetProjectiles = 1000 * stressMultiplier;
-    while (projectiles.length < targetProjectiles && towers.length) { const i = projectiles.length, tower = towers[i % towers.length], target = enemies[(i * 7) % enemies.length]; if (tower && target) fire(tower, target); else break; }
-    while (projectiles.length > targetProjectiles) retireProjectile(projectiles[projectiles.length - 1]);
-    stressRefillTimer = .08;
-  }
+  const targetEnemies = Math.round(5000 * stressMultiplier);
+  while (enemies.length < targetEnemies) { const i = enemies.length; const enemy = spawnEnemy((i % 23 === 0 ? 'brute' : i % 17 === 0 ? 'warden' : i % 7 === 0 ? 'runner' : 'scout'), (i / Math.max(1, targetEnemies)) * PATH_METRICS.total); enemy.maxHp = enemy.hp = 100000; }
+  const targetProjectiles = Math.round(1000 * stressMultiplier);
+  while (projectiles.length < targetProjectiles && towers.length) { const i = projectiles.length, tower = towers[i % towers.length], target = enemies[(i * 7) % enemies.length]; if (tower && target) fire(tower, target); else break; }
+  while (projectiles.length > targetProjectiles) retireProjectile(projectiles[projectiles.length - 1]);
 }
 function compactEnemies() {
   let write = 0;
@@ -317,7 +331,7 @@ function updateCull() {
 }
 function simStep(dt: number) {
   elapsed += dt; if (!stressMode) updateWave(dt);
-  updateEnemies(dt); if (useSpatialGrid) buildGrid(); updateTowers(dt); updateProjectiles(dt); updateEffects(dt); compactEnemies(); updateStress(dt); updateCull();
+  updateEnemies(dt); if (useSpatialGrid) buildGrid(); updateTowers(dt); updateProjectiles(dt); compactProjectiles(); updateEffects(dt); compactEnemies(); updateStress(dt); updateCull();
 }
 
 function resetMetrics() { totalFrames = 0; over33 = 0; atLeast45 = 0; recentFrameTimes.fill(0); frameIndex = 0; sampleCount = 0; frameClock = 0; }
@@ -340,7 +354,7 @@ function updatePerfHud() {
   $('load-level').textContent = `${Math.round(stressMultiplier * 100)}%`;
   document.querySelectorAll('.optimization-steps .step').forEach((el, i) => { el.classList.toggle('active', i === benchStep); el.classList.toggle('done', i < benchStep); });
 }
-function benchLabel() { return ['Baseline', 'Spatial grid', 'Grid + projectile and effect pools', 'Grid + pools + render pruning'][benchStep] ?? 'Campaign'; }
+function benchLabel() { return ['Baseline', 'Spatial grid', 'Grid + projectile and effect pools', 'Grid + pools + batched stress rendering'][benchStep] ?? 'Campaign'; }
 function updateHud() {
   $('health-value').textContent = String(health); $('health-bar').style.width = `${health / 20 * 100}%`; $('gold-value').textContent = Math.floor(gold).toLocaleString(); $('score-value').textContent = String(score).padStart(4, '0'); $('build-count').textContent = `${towers.filter(t => !t.sold).length} / ${MAX_TOWERS}`;
   $('hostile-count').textContent = enemies.length ? `${enemies.length.toLocaleString()} ${stressMode ? 'active test entities' : 'hostiles active'}` : waveSpawning ? 'Hostile signatures incoming' : 'No hostiles detected';
@@ -370,8 +384,10 @@ function sellSelected() { if (!selectedTower) return; const tower = selectedTowe
 
 function applyBenchmarkStep(step: number, multiplier = 1) {
   if (step === 0) benchResults.fill(null);
-  benchStep = step; useSpatialGrid = step >= 1; usePool = step >= 2; useCull = step >= 3; stressMode = true; stressMultiplier = multiplier; paused = false; campaignEnded = false; waveSpawning = false; wave = 0;
-  for (const e of enemies) { e.active = false; e.sprite.visible = false; e.healthSprite.visible = false; if (usePool) enemyPool.push(e); else { enemySpritePool.push(e.sprite); healthSpritePool.push(e.healthSprite); } }
+  benchStep = step; useSpatialGrid = step >= 1; usePool = step >= 2; useCull = step >= 3; useBatchedStress = step >= 3; stressMode = true; stressMultiplier = multiplier; paused = false; campaignEnded = false; waveSpawning = false; wave = 0;
+  for (const e of enemies) { e.active = false; e.sprite.visible = false; e.healthSprite.visible = false; if (e.stressParticle) { e.stressParticle.scaleX = e.stressParticle.scaleY = 0; e.stressParticle = null; } if (usePool) enemyPool.push(e); else { enemySpritePool.push(e.sprite); healthSpritePool.push(e.healthSprite); } }
+  if (useBatchedStress) for (const e of enemyPool) if (e.sprite.parent === enemyLayer) enemyLayer.removeChild(e.sprite, e.healthSprite);
+  stressEnemyLayer.removeParticles();
   enemies.length = 0;
   for (const p of projectiles) { p.active = false; p.sprite.visible = false; if (usePool) projectilePool.push(p); else projectileSpritePool.push(p.sprite); }
   projectiles.length = 0;
@@ -381,15 +397,15 @@ function applyBenchmarkStep(step: number, multiplier = 1) {
   // Place a grid of active towers beside the route so every tower can acquire real targets.
   let placed = 0; for (let row = 0; row < 10 && placed < targetTowers; row++) for (let col = 0; col < 10 && placed < targetTowers; col++) { const x = 52 + col * 122, y = 54 + row * 72; const kind: TowerKind = placed % 3 === 0 ? 'pulse' : placed % 3 === 1 ? 'mortar' : 'cryo'; const sprite = new Sprite(towerTextures[kind]); sprite.anchor.set(.5); sprite.width = sprite.height = 52; sprite.position.set(x, y); towerLayer.addChild(sprite); towers.push({ id: ++towerId, kind, x, y, level: 1, cooldown: .04, sprite, sold: false }); placed++; }
   for (let i = 0; i < targetProjectiles; i++) { const t = towers[i % towers.length], e = enemies[(i * 7) % enemies.length]; if (t && e) fire(t, e); }
-  $('mode-label').textContent = 'PERFORMANCE LAB · STRESS FIXTURE'; $('screen-title').innerHTML = 'Measure the frontier<span>.</span>'; $('sector-label').textContent = 'ENGINE ROOM · DETERMINISTIC LOAD'; $('wave-state').textContent = `BENCH ${step} / 3`; $('wave-button-label').textContent = 'Campaign paused'; $('wave-button').setAttribute('disabled', 'true'); $('mission-text').textContent = 'Stress entities use live movement, targeting, collision, and rendering.'; $('benchmark-button').textContent = step === 0 ? 'Restart baseline' : 'Restart comparison'; $<HTMLButtonElement>('next-optimization').disabled = true; $('next-optimization').textContent = step >= 3 ? 'All steps measured' : `Next: ${['', 'Spatial grid', 'Projectile and effect pools', 'Render pruning'][step + 1]}`;
-  benchPhase = 'warmup'; benchCountdown = 5; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples.fill(0); resetMetrics(); updateHud(); toast(`${targetEnemies.toLocaleString()} ENEMIES · ${targetTowers} TOWERS · ${targetProjectiles.toLocaleString()} PROJECTILES`);
+  $('mode-label').textContent = 'PERFORMANCE LAB · STRESS FIXTURE'; $('screen-title').innerHTML = 'Measure the frontier<span>.</span>'; $('sector-label').textContent = 'ENGINE ROOM · DETERMINISTIC LOAD'; $('wave-state').textContent = `BENCH ${step} / 3`; $('wave-button-label').textContent = 'Campaign paused'; $('wave-button').setAttribute('disabled', 'true'); $('mission-text').textContent = 'Stress entities use live movement, targeting, collision, and rendering.'; $('benchmark-button').textContent = step === 0 ? 'Restart baseline' : 'Restart comparison'; $<HTMLButtonElement>('next-optimization').disabled = true; $('next-optimization').textContent = step >= 3 ? 'All steps measured' : `Next: ${['', 'Spatial grid', 'Projectile and effect pools', 'Batched stress rendering'][step + 1]}`;
+  benchPhase = 'warmup'; benchCountdown = 5; benchDeadline = performance.now() + 5000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples.fill(0); resetMetrics(); updateHud(); toast(`${targetEnemies.toLocaleString()} ENEMIES · ${targetTowers} TOWERS · ${targetProjectiles.toLocaleString()} PROJECTILES`);
 }
 function stopBenchmark() { stressMode = false; useSpatialGrid = true; usePool = true; useCull = true; benchStep = 0; for (const e of enemies) { e.active = false; e.sprite.visible = false; e.healthSprite.visible = false; if (usePool) enemyPool.push(e); } enemies.length = 0; for (const p of projectiles) { p.active = false; p.sprite.visible = false; if (usePool) projectilePool.push(p); } projectiles.length = 0; for (const t of towers) { towerLayer.removeChild(t.sprite); t.sprite.destroy(); } towers.length = 0; selectedTower = null; $('mode-label').textContent = 'FRONTIER CAMPAIGN'; $('screen-title').innerHTML = 'Hold the line<span>.</span>'; $('sector-label').textContent = 'SECTOR 01 · THE GLASS FLATS'; $('wave-state').textContent = 'READY'; $('wave-button').removeAttribute('disabled'); $('wave-button-label').textContent = 'Begin wave 1'; $('mission-text').textContent = 'Build a defense. Survive 50 waves.'; resetMetrics(); updateHud(); }
 
 function resize() { const w = canvasHost.clientWidth, h = canvasHost.clientHeight; if (!w || !h) return; app.renderer.resize(w, h); viewportScale = Math.min(w / WORLD_W, h / WORLD_H); viewOffsetX = (w - WORLD_W * viewportScale) / 2; viewOffsetY = (h - WORLD_H * viewportScale) / 2; world.scale.set(viewportScale); world.position.set(viewOffsetX, viewOffsetY); }
 function updatePointer(e: PointerEvent) { const rect = canvasHost.getBoundingClientRect(); pointerWorld = { x: (e.clientX - rect.left - viewOffsetX) / viewportScale, y: (e.clientY - rect.top - viewOffsetY) / viewportScale }; }
 function togglePause() { if (stressMode || campaignEnded) return; paused = !paused; $('pause-button').textContent = paused ? '▶' : 'Ⅱ'; $('pause-button').title = paused ? 'Resume game' : 'Pause game'; $('wave-state').textContent = paused ? 'SIMULATION PAUSED' : waveSpawning ? `WAVE ${String(wave).padStart(2, '0')} INBOUND` : campaignStarted ? 'SECTOR CLEAR' : 'READY'; }
-function resetCampaign() { stressMode = false; useSpatialGrid = true; usePool = true; useCull = true; for (const e of enemies) { e.active = false; e.sprite.visible = false; e.healthSprite.visible = false; enemyPool.push(e); } enemies.length = 0; for (const p of projectiles) { p.active = false; p.sprite.visible = false; projectilePool.push(p); } projectiles.length = 0; for (const t of towers) { towerLayer.removeChild(t.sprite); t.sprite.destroy(); } towers.length = 0; activeTowers.clear(); for (const fx of currentFx) { effectLayer.removeChild(fx.sprite); fx.sprite.destroy(); } currentFx = []; selectedTower = null; gold = 420; health = 20; score = 0; wave = 0; paused = false; campaignStarted = false; campaignEnded = false; gameOver = false; waveSpawning = false; spawnedThisWave = 0; waveQueue = []; spawnTimer = 0; speed = 1; accumulator = 0; $('end-overlay').classList.add('hidden'); $('wave-button').removeAttribute('disabled'); $('wave-button-label').textContent = 'Begin wave 1'; $('wave-state').textContent = 'READY'; $('wave-value').textContent = '0'; $('mode-label').textContent = 'FRONTIER CAMPAIGN'; $('screen-title').innerHTML = 'Hold the line<span>.</span>'; $('sector-label').textContent = 'SECTOR 01 · THE GLASS FLATS'; $('mission-text').textContent = 'Build a defense. Survive 50 waves.'; $('pause-button').textContent = 'Ⅱ'; drawRange(); resetMetrics(); updateHud(); toast('CAMPAIGN RESET · GOOD HUNTING'); }
+function resetCampaign() { stressMode = false; useSpatialGrid = true; usePool = true; useCull = true; useBatchedStress = false; for (const e of enemies) { e.active = false; e.sprite.visible = false; e.healthSprite.visible = false; e.stressParticle = null; enemyPool.push(e); } stressEnemyLayer.removeParticles(); enemies.length = 0; for (const p of projectiles) { p.active = false; p.sprite.visible = false; projectilePool.push(p); } projectiles.length = 0; for (const t of towers) { towerLayer.removeChild(t.sprite); t.sprite.destroy(); } towers.length = 0; activeTowers.clear(); for (const fx of currentFx) { effectLayer.removeChild(fx.sprite); fx.sprite.destroy(); } currentFx = []; selectedTower = null; gold = 420; health = 20; score = 0; wave = 0; paused = false; campaignStarted = false; campaignEnded = false; gameOver = false; waveSpawning = false; spawnedThisWave = 0; waveQueue = []; spawnTimer = 0; speed = 1; accumulator = 0; $('end-overlay').classList.add('hidden'); $('wave-button').removeAttribute('disabled'); $('wave-button-label').textContent = 'Begin wave 1'; $('wave-state').textContent = 'READY'; $('wave-value').textContent = '0'; $('mode-label').textContent = 'FRONTIER CAMPAIGN'; $('screen-title').innerHTML = 'Hold the line<span>.</span>'; $('sector-label').textContent = 'SECTOR 01 · THE GLASS FLATS'; $('mission-text').textContent = 'Build a defense. Survive 50 waves.'; $('pause-button').textContent = 'Ⅱ'; drawRange(); resetMetrics(); updateHud(); toast('CAMPAIGN RESET · GOOD HUNTING'); }
 
 function bindUI() {
   document.querySelectorAll<HTMLButtonElement>('.tower-card').forEach(btn => btn.addEventListener('click', () => { if (stressMode) return; selectedKind = btn.dataset.tower as TowerKind; selectedTower = null; placementMode = true; document.querySelectorAll('.tower-card').forEach(b => { b.classList.remove('selected'); b.setAttribute('aria-pressed', 'false'); }); btn.classList.add('selected'); btn.setAttribute('aria-pressed', 'true'); drawRange(); updateHud(); }));
@@ -409,13 +425,13 @@ function bindUI() {
 async function start() {
   try { await app.init({ background: '#122029', antialias: false, autoDensity: true, resolution: Math.min(window.devicePixelRatio || 1, 1.5), preference: 'webgl', hello: false }); }
   catch { canvasHost.innerHTML = '<div style="padding:28px;color:#ffd18a;font:14px sans-serif">WebGL could not start in this browser. Enable hardware acceleration or try a current desktop browser.</div>'; return; }
-  addMapBackground(); world.addChild(enemyLayer, towerLayer, projectileLayer, effectLayer, rangeLayer); app.stage.addChild(world); app.ticker.maxFPS = 60; canvasHost.appendChild(app.canvas); resize(); bindUI(); updateHud();
+  addMapBackground(); world.addChild(stressEnemyLayer, enemyLayer, towerLayer, projectileLayer, effectLayer, rangeLayer); app.stage.addChild(world); app.ticker.maxFPS = 60; canvasHost.appendChild(app.canvas); resize(); bindUI(); updateHud();
   // Include the previous render in each observed frame interval. Keep all samples bounded.
   const original = app.renderer.render.bind(app.renderer);
   (app.renderer as unknown as { render: (options: any) => any }).render = (options: any) => { renderMark = performance.now(); const out = original(options); renderMs = performance.now() - renderMark; return out; };
   app.ticker.add(ticker => {
-    const observedDelta = Math.max(0, ticker.deltaMS); recordFrame(observedDelta); const delta = Math.min(100, observedDelta); const startSim = performance.now();
-    if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { benchCountdown -= observedDelta / 1000; if (benchPhase === 'warmup' && benchCountdown <= 0) { benchPhase = 'measure'; benchCountdown = 10; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples.fill(0); resetMetrics(); toast('10 SECOND MEASUREMENT STARTED'); } else if (benchPhase === 'measure' && benchCountdown <= 0) finishBenchMeasurement(); }
+    const observedDelta = Math.max(0, ticker.elapsedMS); recordFrame(observedDelta); const delta = Math.min(100, observedDelta); const startSim = performance.now();
+    if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = 10; benchDeadline = performance.now() + 10000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples.fill(0); resetMetrics(); toast('10 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
     if (!paused || stressMode) { accumulator += delta * (stressMode ? 1 : speed); let loops = 0; while (accumulator >= FIXED_MS && loops < 6) { simStep(FIXED_MS / 1000); accumulator -= FIXED_MS; loops++; } if (loops === 6) accumulator = Math.min(accumulator, FIXED_MS); }
     simMs = performance.now() - startSim; frameClock += delta; lastHud += delta; if (toastTimer > 0) { toastTimer -= delta / 1000; if (toastTimer <= 0) $('toast').classList.remove('show'); }
     if (lastHud > 160) { updateHud(); lastHud = 0; }

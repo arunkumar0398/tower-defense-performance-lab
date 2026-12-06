@@ -1,32 +1,36 @@
 # Performance comparison
 
-No performance values are pre-filled. Populate this table from the measured browser runs; do not replace the pending cells with estimates. The task's target workload is 5,000 enemies, 100 towers, and 1,000 active projectiles simultaneously.
+Live results from the public build. The required target workload is 5,000 enemies, 100 towers, and 1,000 active projectiles simultaneously. The 45 FPS / 33 ms target was **not met** in this browser run.
 
 ## Test conditions
 
 | Field | Value |
 | --- | --- |
-| Browser/version | Pending live measurement |
-| Device/CPU/GPU | Pending live measurement |
-| Viewport / DPR | 1440 × 1000 / 1.0 for the included harness |
+| Browser/version | Chrome cloud browser; exact version unavailable |
+| Device/CPU/GPU | Not exposed by the browser environment |
+| Viewport / DPR | Browser screenshot 1,340 × 944; DPR unavailable |
 | Fixture | 5,000 enemies · 100 towers · 1,000 projectiles |
 | Warm-up / sample | 5 seconds / 10 seconds |
-| Repeats | 3 per configuration; report median |
-| Build | Record the tested commit SHA |
+| Repeats | 1 per configuration; 10 sampled frames per result |
+| Build | `c80285c00d6dd91c319454dcd82fbf545cc5e91b` |
 
 ## Before/after results
 
 | Configuration | Enemies / towers / projectiles | Avg FPS | Frames ≥45 FPS | Frames >33 ms | p95 frame time | Median run / notes |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Initial implementation (baseline) | 5,000 / 100 / 1,000 | Pending | Pending | Pending | Pending | Pending |
-| + Spatial grid | 5,000 / 100 / 1,000 | Pending | Pending | Pending | Pending | Pending |
-| + Projectile and effect pools | 5,000 / 100 / 1,000 | Pending | Pending | Pending | Pending | Pending |
-| + Render pruning | 5,000 / 100 / 1,000 | Pending | Pending | Pending | Pending | Pending |
+| Initial implementation (baseline) | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | Avg frame 1,016.5 ms; 10 frames |
+| + Spatial grid | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | 0% change vs baseline; 10 frames |
+| + Projectile and effect pools | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | 0% change vs grid; 10 frames |
+| + Batched stress rendering | 5,000 / 100 / 1,000 | 1 | 0% | 100% | 1,016.5 ms | 0% change vs pools; 10 frames |
 
 ## Baseline breaking point
 
-Pending measurement. Use the workload control to sweep the three counts together. Record the highest passing workload and first failing workload, along with the same frame thresholds and test conditions above.
+At the first measured maximum workload (5,000 / 100 / 1,000), the baseline failed: 0% of sampled frames met 45 FPS and 100% exceeded 33 ms. A single 50% workload check (2,500 / 50 / 500) also failed in this environment. No passing workload was established, so the highest passing point is not yet known.
 
 ## 50-wave memory check
 
-Pending measurement. Record the browser metric/profiler used, initial and final values, run duration, and whether memory returned to a stable range after cleanup. If the browser does not expose reliable heap usage, state that rather than estimating it.
+Not measured. This browser environment did not expose a reliable heap metric, and a complete 50-wave memory profile was not run. No memory-stability claim is made.
+
+## Interpretation
+
+The live browser run demonstrates the failure point visually and confirms that the stress fixture holds the exact entity counts. The measured frame pacing is unusable and the three implemented optimization steps did not improve it in this environment. The browser/device details and single 10-frame sample limit generalization; repeat on a foreground desktop browser with a known device before attributing the result to all hardware. The stated 45 FPS target remains unverified and currently unmet by the observed run.
