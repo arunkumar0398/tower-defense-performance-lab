@@ -102,3 +102,29 @@ The browser was visibly on the deployed game and its gameplay flow was also exer
 - A deterministic 433 ms frame-budget case now reports 333 ms discarded at 1× after the 100 ms input clamp; a 3× case also verifies overflow discarded at the six-step cap. The accounting uses simulation-time milliseconds.
 - The browser smoke test starts a campaign enemy so culling marks its full-health bar non-renderable, then switches to the no-cull stress baseline and asserts that all 5,000 health bars are renderable after sprite reuse.
 - GitHub Actions runs both production browser smoke scripts after installing Playwright Chromium.
+
+## Automated checks on merged main (Dec 6, 2026)
+
+- Build: `81b1d006a705f952793bac7b1f44ea88903f424e`. Fresh npm install, typecheck, production build, stock campaign smoke test and CPU smoke/regression test all passed.
+- Headless Chromium 158.0.8127.0, SwiftShader software WebGL for Pixi, Canvas 2D for the CPU variant. Same 1,440 × 1,000 / DPR 1, 5 s warm-up and 15 s measurement, three sequential repeats per row. Full-load rows verified 5,000 enemies, 100 towers and 1,000 projectiles simultaneously. Baseline rows below 600 frames are diagnostic only. Results do not qualify as an interactive foreground desktop benchmark.
+- Frame counts are per repeat. Other numeric columns are medians of the three repeats; they are not pooled percentiles. Dropped time is discarded **simulation-time ms**. A pass requires valid sample count and both frame thresholds.
+
+| Stage | Frame samples | FPS | p95 (ms) | ≤22.22 ms | >33 ms | Simulation ticks | Dropped time (ms) | Pass |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full load: initial baseline | 231 / 222 / 231 | 15.35 | 116.80 | 9.09% | 90.91% | 865 | 616.7 | 0/3 |
+| Full load: + grid | 212 / 213 / 198 | 14.12 | 133.40 | 7.58% | 92.42% | 835 | 1099.7 | 0/3 |
+| Full load: + pools | 204 / 215 / 226 | 14.32 | 133.40 | 6.86% | 93.14% | 838 | 1016.8 | 0/3 |
+| Full load: + Pixi batching/culling | 371 / 389 / 363 | 24.62 | 83.30 | 22.04% | 77.96% | 899 | 0.1 | 0/3 |
+| Full load: Pixi + all runtime changes | 403 / 373 / 367 | 24.73 | 83.20 | 22.52% | 77.48% | 901 | 0.1 | 0/3 |
+| Full load: CPU Canvas + same runtime changes | 881 / 881 / 881 | 58.67 | 16.80 | 97.73% | 2.27% | 901 | 0.0 | 3/3 |
+| 1% baseline: 50 / 1 / 10 | 643 / 642 / 689 | 42.82 | 33.40 | 63.76% | 36.24% | 902 | 0.0 | 0/3 |
+| 10% baseline: 500 / 10 / 100 | 524 / 524 / 509 | 34.90 | 50.00 | 44.08% | 55.92% | 901 | 0.0 | 0/3 |
+| 25% baseline: 1,250 / 25 / 250 | 446 / 434 / 435 | 28.94 | 66.70 | 30.49% | 69.51% | 900 | 0.1 | 0/3 |
+| 50% baseline: 2,500 / 50 / 500 | 317 / 331 / 303 | 21.09 | 83.40 | 15.14% | 84.86% | 900 | 83.4 | 0/3 |
+| 75% baseline: 3,750 / 75 / 750 | 257 / 262 / 252 | 17.10 | 100.10 | 11.07% | 88.93% | 885 | 267.0 | 0/3 |
+
+Grid and pool comparisons remain inconclusive under software rendering. The baseline was already below threshold at the lowest stock load tested (50%); any smaller rows are test-only fixture settings. No precise breaking point is inferred between the sampled loads. The directly paired Pixi/CPU comparison holds the simulation optimization flags constant. CPU mode had no recorded simulation-time discard in all three final runs. The on-load help control, reset to campaign, and wave start worked in the CPU smoke check; this was not a user-input latency study.
+
+Baseline threshold passes at each measured load (out of three): one=0/3, tenth=0/3, quarter=0/3, half=0/3, three-quarter=0/3.
+
+The full [raw evidence and report](performance-evidence/Outpost_17_Automated_Verification.zip) also capture the automation checks. The normal browser animation ticker completed all 50 waves at built-in 3× speed with 20 health; after a forced GC, retained JS heap was 6.198–6.212 MiB over the last ten completed-wave boundaries. This measures wave-boundary JS heap, not peak process or GPU memory. All ten public JS/CSS asset bytes matched the tested build. The host adds a script to HTML, so the HTML was not byte-identical.

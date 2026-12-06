@@ -104,3 +104,13 @@ node scripts/smoke-cpu.mjs
 ```
 
 Expect the comparison script to return status 2 if any row is invalid, even when other rows pass. Inspect `artifacts/performance-results.json` and the separate per-run metrics in [NUMBERS.md](NUMBERS.md); browser-run validity is not the same as a threshold pass.
+
+## Reproduce the merged-main automated verification
+
+The automated report in [NUMBERS.md](NUMBERS.md#automated-checks-on-merged-main-dec-6-2026) names the source revision and records the exact workload, rendered path, frame validity and discarded simulation time. The [evidence archive](performance-evidence/Outpost_17_Automated_Verification.zip) contains raw JSON, browser checks, the 50-wave memory trace, and local probe scripts with reproduction notes. These scripts are audit tools, not part of the deployed app.
+
+From the measured checkout, run `npm ci`, `npm run typecheck`, and `npm run build`. Start `npm run preview` in another terminal; install Playwright Chromium or set `CHROMIUM_PATH`. Then run `npm run smoke` and `npm run smoke:cpu`. For performance, use `BENCH_VARIANTS=base BENCH_STEPS=0,1,2,3 BENCH_REPEATS=3 npm run measure` and save its JSON before running the paired CPU/Pixi command above. Keep runs sequential. The baseline sweep also used deliberately smaller test fixtures; values below the stock UI's 50% preset are evidence from the local runner, not extra UI modes.
+
+**Automated scope:** The cloud CPU results are not a physical foreground-browser acceptance run. The 60/120 Hz test compares simulation state under synthetic frame schedules, and the 50-wave trace uses the browser's real animation ticker at the built-in 3× game speed. The Pixi particle list retains offscreen markers; the Canvas renderer skips their pixel writes but still iterates over the entity list.
+
+**Manual (Cactro):** Check foreground responsiveness, validate any available physical refresh rates, and record the on-camera English demo. No dedicated GPU is required by the brief; report the rendering/device setup actually used.
