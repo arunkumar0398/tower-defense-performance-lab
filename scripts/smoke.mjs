@@ -27,8 +27,14 @@ try {
   await page.mouse.click(box.x + offsetX + 250 * scale, box.y + offsetY + 250 * scale);
   if (!(await page.locator('#build-count').innerText()).startsWith('1 /')) throw new Error('Tower placement did not register');
   await page.getByRole('button', { name: /Begin wave 1/ }).click();
-  await page.waitForTimeout(1200);
-  if (!(await page.locator('#hostile-count').innerText()).includes('hostiles active')) throw new Error('Wave did not spawn enemies');
+  await page.waitForFunction(
+    () => document.querySelector('#hostile-count')?.textContent?.includes('hostiles active'),
+    null,
+    { timeout: 10_000 },
+  ).catch(async () => {
+    const status = await page.locator('#hostile-count').innerText();
+    throw new Error(`Wave did not spawn enemies within 10 seconds: ${status}`);
+  });
   await page.getByRole('button', { name: 'Pause game' }).click();
   if (!(await page.locator('#wave-state').innerText()).includes('PAUSED')) throw new Error('Pause control did not pause the game');
   await page.getByRole('button', { name: 'Restart campaign' }).click();
