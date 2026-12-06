@@ -37,6 +37,12 @@ Open the local address printed by Vite. Build the production bundle with `npm ru
 
 The player starts with 420 supply credits and 20 outpost integrity. A wave is started manually after setup; clearing it grants a supply bonus. Enemies grant bounty on elimination. Tower upgrades stop at level 4. Selling returns a portion of the installation and upgrade value. Enemy health, speed, and mix scale over 50 waves.
 
+## Balance and progression decisions
+
+- **Opening economy:** Start with 420 credits and 20 integrity. The three tower costs (120, 180, and 150) let players choose different opening coverage. Waves start on player command, and clearing a wave awards credits so the player gets a build interval.
+- **Tower progression:** Upgrades use each tower's base upgrade price, then add 120 credits for each successive level. Level 4 is the cap. Selling returns a partial value based on the tower's base cost and level; it recovers resources for repositioning without refunding the full installation.
+- **Wave scaling:** Enemy health rises by 10.5% per wave and speed by 1.2% per wave; bounty increases by one credit for each five waves, while the enemy mix changes over the 50-wave campaign. This keeps the route and rules compact while increasing pressure over time.
+
 ## Performance approach
 
 The first implementation is retained as **Baseline** in the Engine Room. It uses full enemy scans for tower acquisition and does not reuse projectile/effect objects or hide full-health bars. The subsequent modes turn on one optimization group at a time:
@@ -54,6 +60,9 @@ The Engine Room preset creates 5,000 enemies, 100 towers, and 1,000 projectiles 
 Each run warms up for 5 seconds and samples for 15 seconds using wall-clock deadlines. At 45 FPS this yields at least 675 samples; runs with fewer than 600 samples are marked invalid. Frame intervals use the ticker's uncapped elapsed time; they include browser scheduling and are not CPU-only render times. The benchmark also records CPU time for simulation, movement, grid construction, targeting, projectile work, maintenance, and culling; simulation steps and dropped accumulator time; and per-sample visibility/focus state. Renderer timing is CPU-side submission time, not GPU completion time. `npm run measure` repeats each of the four existing lab configurations three times by default and writes raw frame rows plus browser/environment metadata to `artifacts/performance-results.json`. Use `BENCH_VARIANTS=base,cull,angles,scratch,all BENCH_STEPS=3` to compare each runtime hot-path change at the same full stress configuration. The default track uses headless Chromium with ANGLE SwiftShader for software-rendering comparisons. Set `BENCH_RENDER_MODE=hardware BENCH_HEADLESS=false` to request a visible Chromium run without SwiftShader flags; run it on a machine with hardware acceleration and a usable display. Set `CHROMIUM_PATH` to the browser executable when Playwright's bundled Chromium is unavailable, `BENCH_REPEATS` to change repeats, `BENCH_MULTIPLIER` to select a workload from 50% to 200%, or `BENCH_URL` to change the page. Start the Vite preview server first. `NUMBERS.md` separates software and hardware-browser results.
 
 The measured result is machine/browser specific. The frame target is met only when at least 95% of sampled frames are 22.22 ms or faster and fewer than 5% exceed 33 ms at the full simultaneous workload. The workload control scales all three entity counts together so the baseline breaking point can be shown and reproduced. A good comparison uses a warm-up followed by at least 600 visible foreground samples and three repeats on the same setup. Do not silently remove slow samples; label background, hidden-tab, or constrained-environment runs separately. Raw samples preserve the nearest-rank p50, p95, and p99 calculations for audit.
+
+
+The merged-main automated audit confirms that the Pixi full-load rows did not reach 600 samples and therefore cannot support a performance-pass or optimization-gain claim. CPU Canvas passed the numerical gates in three headless SwiftShader runs; this is a renderer comparison, not foreground desktop acceptance. The audit also covered upgrade and sale, game over, a full 50-wave campaign, synthetic 60/120 Hz cadence, and an offscreen fixture. Pixi still submits offscreen stress particles; the foreground hardware run remains pending.
 
 ## Measurement limits
 
@@ -80,6 +89,9 @@ The included headless benchmark is useful for repeatable software-rendering comp
 | Generate visual textures locally and use system font fallbacks | The game remains playable without external services, downloaded assets, or network font requests. |
 | Deploy the static `dist/` build as a public Sites version | Serves the self-contained browser game at a durable public URL without adding a runtime backend. The GitHub repo remains the source of truth and CI runs build checks. |
 
+| Keep the CPU stress renderer separate from Pixi | Canvas 2D gives a CPU-rendering comparison without changing movement, targeting, damage, or the fixed simulation. Its simplified graphics are not presented as a Pixi optimization or a hardware-GPU result. |
+| Treat offscreen particle culling as an open optimization | The controlled fixture confirms Pixi retains all stress particles. A visibility change should be benchmarked on a supported renderer before claiming it reduces frame cost. |
+
 ## Deployment
 
 The static hosting manifest is `.openai/hosting.json`; the published build serves the Vite `dist/` directory. GitHub Actions runs the typecheck, production build, and Playwright browser smoke checks on pushes and pull requests. The public play URL above was verified in a browser.
@@ -104,3 +116,13 @@ node scripts/smoke-cpu.mjs
 ```
 
 Expect the comparison script to return status 2 if any row is invalid, even when other rows pass. Inspect `artifacts/performance-results.json` and the separate per-run metrics in [NUMBERS.md](NUMBERS.md); browser-run validity is not the same as a threshold pass.
+
+## Reproduce the merged-main automated verification
+
+The automated report in [NUMBERS.md](NUMBERS.md#automated-checks-on-merged-main-dec-6-2026) names the source revision and records the exact workload, rendered path, frame validity and discarded simulation time. The [evidence archive](performance-evidence/Outpost_17_Automated_Verification.zip) contains raw JSON, browser checks, the 50-wave memory trace, and local probe scripts with reproduction notes. These scripts are audit tools, not part of the deployed app.
+
+From the measured checkout, run `npm ci`, `npm run typecheck`, and `npm run build`. Start `npm run preview` in another terminal; install Playwright Chromium or set `CHROMIUM_PATH`. Then run `npm run smoke` and `npm run smoke:cpu`. For performance, use `BENCH_VARIANTS=base BENCH_STEPS=0,1,2,3 BENCH_REPEATS=3 npm run measure` and save its JSON before running the paired CPU/Pixi command above. Keep runs sequential. The baseline sweep also used deliberately smaller test fixtures; values below the stock UI's 50% preset are evidence from the local runner, not extra UI modes.
+
+**Automated scope:** The cloud CPU results are not a physical foreground-browser acceptance run. The 60/120 Hz test compares simulation state under synthetic frame schedules, and the 50-wave trace uses the browser's real animation ticker at the built-in 3× game speed. The Pixi particle list retains offscreen markers; the Canvas renderer skips their pixel writes but still iterates over the entity list.
+
+**Manual (Cactro):** Check foreground responsiveness, validate any available physical refresh rates, and record the on-camera English demo. No dedicated GPU is required by the brief; report the rendering/device setup actually used.

@@ -80,25 +80,49 @@ The previous experiment is preserved above. This separate run changes the render
 
 The browser smoke test observed a changing stress bitmap, the exact full-load counts, and a working help control during the stress run (one click-to-visible automation observation, 48 ms, not a latency benchmark). Reset returned to the normal renderer and wave 1 spawned. The standard production smoke test passed as well. No conclusions about other hardware, normal-play peak memory, or official test acceptance follow from this run. The accelerated campaign heap diagnostic above is unchanged; those measurements predate the CPU stress view. The live deployment was not changed by this experiment.
 
-## Latest visible benchmark-control run (December 6, 2026)
-
-- Tested the deployed game in the visible cloud browser at the full fixture: **5,000 active enemies, 100 towers, and 1,000 projectiles**. The Engine Room counted all three simultaneously.
-- Warm-up was 5 seconds; each measurement window was 15 seconds; one run per configuration. The browser surface did not expose browser version, CPU/GPU, DPR, or page visibility/focus APIs.
-- This is a live cloud-browser observation, not a valid desktop acceptance run. Each stage produced only 35–39 animation-frame samples, far below the 600-sample validity floor used by the software runner. The same approximate one-second frame cadence appeared across all stages, so this run cannot attribute a gain or loss to a particular optimization.
-- The UI reported 0% of frames at or below 22.22 ms and 100% over 33 ms in all four configurations. It is not directly comparable with the headless SwiftShader and CPU Canvas diagnostics above.
-
-| Cumulative configuration | Samples | p95 RAF interval | p99 RAF interval | ≤22.22 ms | >33 ms | UI comparison vs previous |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Baseline | 35 | 1,016.5 ms | 1,033.1 ms | 0% | 100% | — |
-| + Spatial grid | 38 | 1,016.5 ms | 1,016.6 ms | 0% | 100% | -11% |
-| + Projectile and effect pools | 39 | 1,016.5 ms | 1,099.8 ms | 0% | 100% | +3% |
-| + Batched stress rendering | 39 | 1,016.5 ms | 1,016.6 ms | 0% | 100% | -5% |
-
-The browser was visibly on the deployed game and its gameplay flow was also exercised: a Pulse Array was placed, wave 1 was started, one enemy appeared, and campaign restart returned the board to READY. These checks establish that the deployed UI and basic controls worked; they do not satisfy the stress performance gate or validate user input latency under load. The face-and-voice demo video remains to be recorded by the project owner.
-
-
 ## Correctness regressions fixed on the PR branch
 
 - A deterministic 433 ms frame-budget case now reports 333 ms discarded at 1× after the 100 ms input clamp; a 3× case also verifies overflow discarded at the six-step cap. The accounting uses simulation-time milliseconds.
 - The browser smoke test starts a campaign enemy so culling marks its full-health bar non-renderable, then switches to the no-cull stress baseline and asserts that all 5,000 health bars are renderable after sprite reuse.
 - GitHub Actions runs both production browser smoke scripts after installing Playwright Chromium.
+
+## Automated audit on merged `main` (December 6, 2026)
+
+These results came from the separate verification package for commit `81b1d006a705f952793bac7b1f44ea88903f424e`. They are distinct from the earlier visible-cloud run and from the previous software diagnostics above. Pixi rows used headless Chromium + SwiftShader; CPU Canvas rows used the same simulation and a Canvas 2D renderer. Each row used 5 s warm-up, 15 s sampling, and three sequential repeats. Full-load runs confirmed 5,000 enemies, 100 towers, and 1,000 projectiles simultaneously. Frame counts are per repeat; other columns are medians, not pooled samples.
+
+| Full-load stage | Samples per repeat | Avg FPS | p95 (ms) | ≤22.22 ms | >33 ms | Simulation ticks | Discarded simulation time (ms) | Valid runs / passes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial baseline | 231 / 222 / 231 | 15.35 | 116.80 | 9.09% | 90.91% | 865 | 616.7 | 0/3 / 0/3 |
+| + Spatial grid | 212 / 213 / 198 | 14.12 | 133.40 | 7.58% | 92.42% | 835 | 1099.7 | 0/3 / 0/3 |
+| + Projectile/effect pools | 204 / 215 / 226 | 14.32 | 133.40 | 6.86% | 93.14% | 838 | 1016.8 | 0/3 / 0/3 |
+| + Pixi batching/culling | 371 / 389 / 363 | 24.62 | 83.30 | 22.04% | 77.96% | 899 | 0.1 | 0/3 / 0/3 |
+| Pixi + all runtime changes | 403 / 373 / 367 | 24.73 | 83.20 | 22.52% | 77.48% | 901 | 0.1 | 0/3 / 0/3 |
+| CPU Canvas + same runtime changes | 881 / 881 / 881 | 58.67 | 16.80 | 97.73% | 2.27% | 901 | 0.0 | 3/3 / 3/3 |
+
+The Pixi samples are below the 600-frame validity floor, so they are diagnostic and do not establish optimization gains or an acceptance pass. CPU Canvas is a separate renderer comparison; it passes the frame-time thresholds in these headless runs, but does not establish foreground desktop performance.
+
+### Baseline workload sweep
+
+The smallest tested baseline workload was 1% (50 enemies, 1 tower, 10 projectiles). It was the first sampled workload and failed the frame thresholds in all three repeats. This is a first measured failure, not a precisely located threshold below 1%. The production workload control bottoms out at 50%; 1% was exercised by a test-only runner.
+
+| Workload | Fixture (enemies / towers / projectiles) | Samples per repeat | Avg FPS | p95 (ms) | ≤22.22 ms | >33 ms | Valid runs / passes |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1% | 50 / 1 / 10 | 643 / 642 / 689 | 42.82 | 33.40 | 63.76% | 36.24% | 3/3 / 0/3 |
+| 10% | 500 / 10 / 100 | 524 / 524 / 509 | 34.90 | 50.00 | 44.08% | 55.92% | 0/3 / 0/3 |
+| 25% | 1,250 / 25 / 250 | 446 / 434 / 435 | 28.94 | 66.70 | 30.49% | 69.51% | 0/3 / 0/3 |
+| 50% | 2,500 / 50 / 500 | 317 / 331 / 303 | 21.09 | 83.40 | 15.14% | 84.86% | 0/3 / 0/3 |
+| 75% | 3,750 / 75 / 750 | 257 / 262 / 252 | 17.10 | 100.10 | 11.07% | 88.93% | 0/3 / 0/3 |
+
+Only the 1% row meets the 600-sample minimum; it still fails both frame thresholds. Do not infer a more precise break point from this sweep.
+
+### Gameplay, refresh cadence, rendering, and memory audit
+
+- Purchase / upgrade / sell passed: 420 → 300 → 150 → 234 credits, with no tower remaining.
+- The unattended wave-1 loss reached zero health; restart reset the game. A complete 50-wave run won with 20 health and score 1,046,320.
+- A normal browser animation ticker at built-in 3× speed completed 50 waves in 638.1 s. Post-GC JavaScript heap was 6.198–6.212 MiB at waves 41–50. This is retained heap at wave boundaries, not peak, GPU, or process memory, and is not a 1× hardware run.
+- Synthetic 60 Hz and 120 Hz frame cadences each produced 960 fixed simulation steps over 16 s, no discarded time, and identical gameplay snapshots. This does not replace tests on two physical displays.
+- In a controlled offscreen fixture, moving 1,000 enemies farther offscreen did not change CPU Canvas pixels; returning one onscreen did. The Canvas path still scans the entities. Pixi kept all 5,000 particles in its submission list, so particle-level offscreen culling remains unimplemented and GPU cost was not measured.
+- The CPU stress smoke test opened Help at full load (40 ms in this automation observation); this is not an input-latency benchmark. Campaign smoke covered placement, wave start, pause, and restart.
+- The deployed HTML includes a host-added Cloudflare script, but all ten compiled JavaScript/CSS assets matched the audited local production build byte-for-byte. This is asset parity, not hosted timing evidence.
+
+The raw frame records and audit logs are included in [the automated-verification evidence archive](performance-evidence/Outpost_17_Automated_Verification.zip). Manual foreground performance, physical refresh-rate checks, user-perceived control responsiveness, and the on-camera recording remain outstanding.
