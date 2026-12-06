@@ -55,6 +55,8 @@ Each run warms up for 5 seconds and samples for 15 seconds using wall-clock dead
 
 The measured result is machine/browser specific. The frame target is met only when at least 95% of sampled frames are 22.22 ms or faster and fewer than 5% exceed 33 ms at the full simultaneous workload. The workload control scales all three entity counts together so the baseline breaking point can be shown and reproduced. A good comparison uses a warm-up followed by at least 600 visible foreground samples and three repeats on the same setup. Do not silently remove slow samples; label background, hidden-tab, or constrained-environment runs separately. Raw samples preserve the nearest-rank p50, p95, and p99 calculations for audit.
 
+The merged-main automated audit confirms that the Pixi full-load rows did not reach 600 samples and therefore cannot support a performance-pass or optimization-gain claim. CPU Canvas passed the numerical gates in three headless SwiftShader-hosted runs; this is a renderer alternative result, not foreground desktop acceptance. The audit also checked upgrade/sale, game over, a full 50-wave campaign, 60/120 Hz simulation cadence, and an offscreen fixture. Pixi still submits offscreen stress particles, and the visible foreground hardware run remains pending; see [NUMBERS.md](NUMBERS.md) for the separate results and limitations.
+
 ## Measurement limits
 
 The included headless benchmark is useful for repeatable software-rendering comparisons, but it is not a substitute for a visible, focused hardware-accelerated run on a known device. Browser frame pacing, GPU support, and software versus hardware WebGL affect results. Use the same device and browser for every before/after run, record those conditions, and do not present a result from one device as a universal guarantee. Browser heap reporting is not assumed to be available; memory claims require a supported browser metric or an external profiler. Instrumentation overhead must be compared against the same build without phase instrumentation before those phase timings are used to rank small costs.
@@ -79,6 +81,8 @@ The included headless benchmark is useful for repeatable software-rendering comp
 | Campaign and benchmark share the simulation | Stress results include the real movement, targeting, collision, and projectile logic. Only the mass-hostile visual representation is simplified for the final rendering comparison. |
 | Generate visual textures locally and use system font fallbacks | The game remains playable without external services, downloaded assets, or network font requests. |
 | Deploy the static `dist/` build as a public Sites version | Serves the self-contained browser game at a durable public URL without adding a runtime backend. The GitHub repo remains the source of truth and CI runs build checks. |
+| Keep the CPU stress renderer separate from Pixi | Canvas 2D gives a CPU-rendering comparison without changing movement, targeting, damage, or the fixed simulation. Its simplified graphics are not presented as a Pixi optimization or a hardware-GPU result. |
+| Treat offscreen particle culling as an open optimization | The controlled fixture confirms Pixi retains all stress particles. A visibility change should be benchmarked on a supported renderer before claiming it reduces frame cost. |
 
 ## Deployment
 
