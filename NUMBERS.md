@@ -31,8 +31,9 @@ For 10 samples, nearest-rank p95 is the maximum sample. The near-one-second cade
 | --- | --- |
 | Measurement | Blocked; no benchmark samples collected |
 | Cause | Playwright's bundled Chromium was absent. `/usr/bin/chromium` is a launcher whose target `/usr/lib/chromium/chromium` is missing. Playwright's official browser download endpoint returned HTTP 403 in this environment. |
-| Intended method | Headless Chromium with ANGLE SwiftShader; this is a reproducible software-WebGL comparison, separate from a visible hardware-accelerated run |
-| Runner | `npm run measure`; defaults to 3 repeats per mode and stores raw frame rows plus environment metadata at `artifacts/performance-results.json` |
+| Intended method | Software track: headless Chromium with ANGLE SwiftShader. Hardware track: visible Chromium without SwiftShader flags. Results must remain separate. |
+| Runner | `npm run measure`; defaults to 3 repeats per mode, 15 seconds of measurement, and 600 minimum samples. Raw frame rows and environment metadata are written to `artifacts/performance-results.json`. |
+| Current local availability | Neither track has produced samples in this workspace. Playwright Chromium is absent; `/usr/bin/chromium` points to a missing binary; the browser download endpoint returned HTTP 403. The hardware track also requires a usable display and GPU. |
 
 ## Acceptance and memory status
 

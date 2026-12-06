@@ -84,6 +84,7 @@ let benchSampleCount = 0;
 let benchAt45 = 0;
 let benchOver33 = 0;
 const MAX_BENCH_SAMPLES = 10000;
+const BENCH_MEASUREMENT_MS = 15000;
 let benchSamples: BenchFrame[] = [];
 let benchSampleOverflow = 0;
 const benchResults: Array<BenchResult | null> = [null, null, null, null];
@@ -393,7 +394,7 @@ function finishBenchMeasurement() {
 });
 function updatePerfHud() {
   const m = metrics(); $('fps-value').textContent = sampleCount ? Math.round(m.fps).toString() : '—'; $('frame-value').textContent = sampleCount ? `${m.avg.toFixed(1)}` : '—'; $('pass-value').textContent = sampleCount ? `${m.pct45.toFixed(0)}%` : '—'; $('lab-bar-fill').style.width = `${Math.max(0, Math.min(100, m.pct45))}%`;
-  const phase = benchPhase === 'warmup' ? `Warm-up ${benchCountdown.toFixed(1)}s` : benchPhase === 'measure' ? `Live sample ${benchCountdown.toFixed(1)}s` : benchPhase === 'done' ? `10s result · ${benchResults[benchStep]?.frames ?? 0} frames` : 'Live';
+  const phase = benchPhase === 'warmup' ? `Warm-up ${benchCountdown.toFixed(1)}s` : benchPhase === 'measure' ? `Live sample ${benchCountdown.toFixed(1)}s` : benchPhase === 'done' ? `15s result · ${benchResults[benchStep]?.frames ?? 0} frames` : 'Live';
   const result = benchResults[benchStep]; const prior = benchStep > 0 ? benchResults[benchStep - 1] : null; const delta = benchStep > 0 && result && prior ? ` · ${((result.avg / prior.avg - 1) * 100).toFixed(0)}% vs previous step` : '';
   const stats = benchPhase === 'done' && result ? `45+ FPS ${result.pct45.toFixed(1)}% · >33ms ${result.pct33.toFixed(1)}% · p95 ${result.p95.toFixed(1)}ms · p99 ${result.p99.toFixed(1)}ms` : `45+ FPS ${m.pct45.toFixed(1)}% · >33ms ${m.pct33.toFixed(1)}%`;
   $('lab-detail').textContent = `${benchLabel()} · ${phase} · ${enemies.length.toLocaleString()} enemies · ${towers.filter(t => !t.sold).length.toLocaleString()} towers · ${projectiles.length.toLocaleString()} projectiles · ${stats}${delta}`;
@@ -479,7 +480,7 @@ async function start() {
     const observedDelta = Math.max(0, ticker.elapsedMS); recordFrame(observedDelta);
     frameMovementMs = frameGridMs = frameTargetingMs = frameProjectileMs = frameMaintenanceMs = frameCullingMs = frameSimSteps = frameDroppedMs = 0;
     const delta = Math.min(100, observedDelta); const startSim = performance.now();
-    if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = 10; benchDeadline = performance.now() + 10000; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples = []; benchSampleOverflow = 0; resetMetrics(); toast('10 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
+    if (stressMode && (benchPhase === 'warmup' || benchPhase === 'measure')) { const remaining = Math.max(0, benchDeadline - performance.now()); benchCountdown = remaining / 1000; if (remaining <= 0 && benchPhase === 'warmup') { benchPhase = 'measure'; benchCountdown = BENCH_MEASUREMENT_MS / 1000; benchDeadline = performance.now() + BENCH_MEASUREMENT_MS; benchSampleCount = 0; benchAt45 = 0; benchOver33 = 0; benchSamples = []; benchSampleOverflow = 0; resetMetrics(); toast('15 SECOND MEASUREMENT STARTED'); } else if (remaining <= 0 && benchPhase === 'measure') finishBenchMeasurement(); }
     if (!paused || stressMode) { accumulator += delta * (stressMode ? 1 : speed); let loops = 0; while (accumulator >= FIXED_MS && loops < 6) { simStep(FIXED_MS / 1000); accumulator -= FIXED_MS; loops++; } if (loops === 6) { const retained = Math.min(accumulator, FIXED_MS); frameDroppedMs += Math.max(0, accumulator - retained); accumulator = retained; } }
     const cullMark = performance.now(); updateCull(); frameCullingMs += performance.now() - cullMark;
     simMs = performance.now() - startSim; frameClock += observedDelta; lastHud += delta; if (toastTimer > 0) { toastTimer -= delta / 1000; if (toastTimer <= 0) $('toast').classList.remove('show'); }
