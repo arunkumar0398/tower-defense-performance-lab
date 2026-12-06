@@ -64,3 +64,18 @@ The unmodified production build also passed the software browser smoke test (pla
 ## Desktop acceptance still pending
 
 Run the production preview on a known hardware-accelerated foreground desktop. Lower the workload for a control, then run the exact fixture above. Repeat three times with at least 600 valid samples per run, verify interactive controls separately, and compare the same builds. Acceptance requires at least 95% of frames at or below 22.22 ms and fewer than 5% over 33 ms. Profile a normal 50-wave campaign before claiming general memory stability. The current live deployment is not the measured experiment branch.
+
+## CPU Canvas alternative: same full-load fixture, no hardware GPU
+
+The previous experiment is preserved above. This separate run changes the renderer only at step 3: `all` uses the existing Pixi/WebGL renderer through SwiftShader, and `cpu` uses the new 600 × 380 Canvas 2D bitmap. Both enable the same simulation optimizations. The same cloud CPU, headless Chromium 158.0.8127.0, 1440 × 1000 viewport, DPR 1, 5-second warm-up and 15-second sample were used. Each repeat confirmed 5,000 enemies, 100 towers and 1,000 projectiles. The Canvas view simplifies graphics, not the simulation.
+
+| Final renderer | Repeat | Samples | Avg FPS | p95 (ms) | ≤22.22 ms | >33 ms | Sim steps | Discarded catch-up time (ms) | Frame-time gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Pixi + SwiftShader | 1 | 381 | 25.37 | 83.30 | 26.25% | 73.75% | 899 | 0 | Below sample minimum and thresholds |
+| Pixi + SwiftShader | 2 | 415 | 27.55 | 66.70 | 26.99% | 73.01% | 902 | 0 | Below sample minimum and thresholds |
+| Pixi + SwiftShader | 3 | 399 | 26.57 | 66.80 | 25.06% | 74.94% | 899 | 0 | Below sample minimum and thresholds |
+| CPU Canvas | 1 | 880 | 58.60 | 16.80 | 97.61% | 2.39% | 901 | 0 | Pass |
+| CPU Canvas | 2 | 880 | 58.60 | 16.80 | 97.61% | 2.39% | 901 | 0 | Pass |
+| CPU Canvas | 3 | 881 | 58.67 | 16.80 | 97.73% | 2.27% | 901 | 0 | Pass |
+
+The browser smoke test observed a changing stress bitmap, the exact full-load counts, and a working help control during the stress run (one click-to-visible automation observation, 48 ms, not a latency benchmark). Reset returned to the normal renderer and wave 1 spawned. The standard production smoke test passed as well. No conclusions about other hardware, normal-play peak memory, or official test acceptance follow from this run. The accelerated campaign heap diagnostic above is unchanged; those measurements predate the CPU stress view. The live deployment was not changed by this experiment.

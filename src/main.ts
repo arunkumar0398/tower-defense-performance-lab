@@ -1,5 +1,6 @@
 import { Application, Container, Sprite, Texture, Graphics, Particle, ParticleContainer } from 'pixi.js';
 import './style.css';
+import { makeCpuStressRenderer } from './cpu-stress';
 
 type TowerKind = 'pulse' | 'mortar' | 'cryo';
 type EnemyKind = 'scout' | 'runner' | 'brute' | 'warden';
@@ -33,11 +34,16 @@ const ENEMY: Record<EnemyKind, { hp: number; speed: number; radius: number; boun
 const STRESS_COLOR: Record<EnemyKind, number> = { scout: 0xd9e8c1, runner: 0xef8c79, brute: 0xb997ed, warden: 0x82c8ee };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const perfVariant = new URLSearchParams(window.location.search).get('tdPerf') ?? 'all';
-const optimizeCullCadence = perfVariant === 'cull' || perfVariant === 'all';
-const optimizeRouteAngles = perfVariant === 'angles' || perfVariant === 'all';
-const optimizePathAllocations = perfVariant === 'scratch' || perfVariant === 'all';
+const cpuRequested = perfVariant === 'cpu';
+const allRuntimeChanges = perfVariant === 'all' || cpuRequested;
+const optimizeCullCadence = perfVariant === 'cull' || allRuntimeChanges;
+const optimizeRouteAngles = perfVariant === 'angles' || allRuntimeChanges;
+const optimizePathAllocations = perfVariant === 'scratch' || allRuntimeChanges;
 const canvasHost = $('game-canvas');
 const app = new Application();
+let cpuRenderer: ReturnType<typeof makeCpuStressRenderer> = null;
+let cpuWasVisible = false;
+const cpuStressActive = () => cpuRenderer !== null && stressMode && useBatchedStress;
 const world = new Container();
 const enemyLayer = new Container();
 const stressEnemyLayer = new ParticleContainer({ texture: Texture.WHITE, dynamicProperties: { position: true, rotation: true, color: true } });
@@ -170,6 +176,7 @@ function addMapBackground() {
   const bgSprite = new Sprite(Texture.from(c)); bgSprite.width = WORLD_W; bgSprite.height = WORLD_H; world.addChild(bgSprite);
   // Route edge shimmer, cached as a single overlay.
   const edge = document.createElement('canvas'); edge.width = WORLD_W; edge.height = WORLD_H; const e = edge.getContext('2d')!; e.beginPath(); PATH.forEach((p, i) => i ? e.lineTo(p.x, p.y) : e.moveTo(p.x, p.y)); e.strokeStyle = '#decf9d'; e.globalAlpha = .22; e.lineWidth = 2; e.setLineDash([2, 9]); e.stroke(); e.setLineDash([]); const edgeSprite = new Sprite(Texture.from(edge)); edgeSprite.alpha = .65; world.addChild(edgeSprite);
+  if (cpuRequested) cpuRenderer = makeCpuStressRenderer(c);
 }
 
 function pathMetrics() {
@@ -397,6 +404,7 @@ function finishBenchMeasurement() {
   sampleOverflow: benchSampleOverflow,
   visibility: document.visibilityState,
   focused: document.hasFocus(),
+  renderer: cpuStressActive() ? 'canvas2d' : 'pixi-webgl',
   results: benchResults.map(result => result ? { ...result } : null),
 });
 (window as unknown as { __towerDefenseBenchStart?: (step: number, multiplier: number) => void }).__towerDefenseBenchStart = applyBenchmarkStep;
@@ -405,7 +413,7 @@ function updatePerfHud() {
   const phase = benchPhase === 'warmup' ? `Warm-up ${benchCountdown.toFixed(1)}s` : benchPhase === 'measure' ? `Live sample ${benchCountdown.toFixed(1)}s` : benchPhase === 'done' ? `15s result · ${benchResults[benchStep]?.frames ?? 0} frames` : 'Live';
   const result = benchResults[benchStep]; const prior = benchStep > 0 ? benchResults[benchStep - 1] : null; const delta = benchStep > 0 && result && prior ? ` · ${((result.avg / prior.avg - 1) * 100).toFixed(0)}% vs previous step` : '';
   const stats = benchPhase === 'done' && result ? `45+ FPS ${result.pct45.toFixed(1)}% · >33ms ${result.pct33.toFixed(1)}% · p95 ${result.p95.toFixed(1)}ms · p99 ${result.p99.toFixed(1)}ms` : `45+ FPS ${m.pct45.toFixed(1)}% · >33ms ${m.pct33.toFixed(1)}%`;
-  $('lab-detail').textContent = `${benchLabel()} · ${phase} · ${enemies.length.toLocaleString()} enemies · ${towers.filter(t => !t.sold).length.toLocaleString()} towers · ${projectiles.length.toLocaleString()} projectiles · ${stats}${delta}`;
+  $('lab-detail').textContent = `${benchLabel()}${cpuStressActive() ? ' (CPU Canvas)' : ''} · ${phase} · ${enemies.length.toLocaleString()} enemies · ${towers.filter(t => !t.sold).length.toLocaleString()} towers · ${projectiles.length.toLocaleString()} projectiles · ${stats}${delta}`;
   $('load-level').textContent = `${Math.round(stressMultiplier * 100)}%`;
   document.querySelectorAll('.optimization-steps .step').forEach((el, i) => { el.classList.toggle('active', i === benchStep); el.classList.toggle('done', i < benchStep); });
 }
@@ -480,10 +488,23 @@ function bindUI() {
 async function start() {
   try { await app.init({ background: '#122029', antialias: false, autoDensity: true, resolution: Math.min(window.devicePixelRatio || 1, 1.5), preference: 'webgl', hello: false }); }
   catch { canvasHost.innerHTML = '<div style="padding:28px;color:#ffd18a;font:14px sans-serif">WebGL could not start in this browser. Enable hardware acceleration or try a current desktop browser.</div>'; return; }
-  addMapBackground(); world.addChild(stressEnemyLayer, enemyLayer, towerLayer, projectileLayer, effectLayer, rangeLayer); app.stage.addChild(world); app.ticker.maxFPS = 60; canvasHost.appendChild(app.canvas); resize(); bindUI(); updateHud();
+  addMapBackground(); world.addChild(stressEnemyLayer, enemyLayer, towerLayer, projectileLayer, effectLayer, rangeLayer); app.stage.addChild(world); app.ticker.maxFPS = 60; canvasHost.appendChild(app.canvas);
+  if (cpuRenderer) { cpuRenderer.canvas.style.display = 'none'; canvasHost.appendChild(cpuRenderer.canvas); }
+  resize(); bindUI(); updateHud();
   // Include the previous render in each observed frame interval. Keep all samples bounded.
   const original = app.renderer.render.bind(app.renderer);
-  (app.renderer as unknown as { render: (options: any) => any }).render = (options: any) => { renderMark = performance.now(); const out = original(options); renderMs = performance.now() - renderMark; return out; };
+  (app.renderer as unknown as { render: (options: any) => any }).render = (options: any) => {
+    renderMark = performance.now();
+    const cpuVisible = cpuStressActive();
+    if (cpuRenderer && cpuVisible !== cpuWasVisible) {
+      cpuRenderer.canvas.style.display = cpuVisible ? 'block' : 'none';
+      app.canvas.style.display = cpuVisible ? 'none' : 'block';
+      cpuWasVisible = cpuVisible;
+    }
+    const out = cpuVisible && cpuRenderer ? cpuRenderer.render(enemies, towers, projectiles, currentFx) : original(options);
+    renderMs = performance.now() - renderMark;
+    return out;
+  };
   app.ticker.add(ticker => {
     const observedDelta = Math.max(0, ticker.elapsedMS); recordFrame(observedDelta);
     frameMovementMs = frameGridMs = frameTargetingMs = frameProjectileMs = frameMaintenanceMs = frameCullingMs = frameSimSteps = frameDroppedMs = 0;

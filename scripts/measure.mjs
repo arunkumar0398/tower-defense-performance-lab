@@ -10,7 +10,7 @@ const executablePath = process.env.CHROMIUM_PATH;
 const variants = (process.env.BENCH_VARIANTS ?? process.env.BENCH_VARIANT ?? 'all').split(',').map(value => value.trim());
 const steps = (process.env.BENCH_STEPS ?? '0,1,2,3').split(',').map(value => Number(value.trim()));
 const validMultipliers = [.5, .75, 1, 1.25, 1.5, 1.75, 2];
-const validVariants = ['base', 'cull', 'angles', 'scratch', 'all'];
+const validVariants = ['base', 'cull', 'angles', 'scratch', 'all', 'cpu'];
 if (!Number.isInteger(repeats) || repeats < 1) throw new Error('BENCH_REPEATS must be a positive integer');
 if (!validMultipliers.includes(multiplier)) throw new Error(`BENCH_MULTIPLIER must be one of ${validMultipliers.join(', ')}`);
 if (!['software', 'hardware'].includes(renderingMode)) throw new Error('BENCH_RENDER_MODE must be software or hardware');
@@ -27,7 +27,7 @@ try {
     const pageUrl = new URL(baseUrl);
     pageUrl.searchParams.set('tdPerf', variant);
     await page.goto(pageUrl.toString(), { waitUntil: 'networkidle' });
-    await page.locator('#game-canvas canvas').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.locator('#game-canvas canvas').filter({ visible: true }).waitFor({ state: 'visible', timeout: 20_000 });
     const environment = await page.evaluate(() => ({
       userAgent: navigator.userAgent,
       visibility: document.visibilityState,
@@ -62,7 +62,8 @@ try {
         const countsMatch = Object.keys(expected).every(key => state.counts[key] === expected[key]);
         const samplesForeground = result.samples.every(sample => sample.visible && sample.focused);
         const enoughSamples = result.frames >= 600;
-        const record = { variant, step, repeat: repeat + 1, multiplier, counts: state.counts, expectedCounts: expected, countsMatch, enoughSamples, samplesForeground, valid: countsMatch && enoughSamples && state.sampleOverflow === 0 && (renderingMode === 'software' || samplesForeground), row, sampleOverflow: state.sampleOverflow, result, environment };
+        const rendererMatch = state.renderer === (variant === 'cpu' && step === 3 ? 'canvas2d' : 'pixi-webgl');
+        const record = { renderer: state.renderer, rendererMatch, variant, step, repeat: repeat + 1, multiplier, counts: state.counts, expectedCounts: expected, countsMatch, enoughSamples, samplesForeground, valid: rendererMatch && countsMatch && enoughSamples && state.sampleOverflow === 0 && (renderingMode === 'software' || samplesForeground), row, sampleOverflow: state.sampleOverflow, result, environment };
         records.push(record);
         console.log(JSON.stringify({ variant, step, repeat: repeat + 1, frames: result.frames, avgFPS: result.fps, p95ms: result.p95, countsMatch, enoughSamples, samplesForeground, valid: record.valid, sampleOverflow: state.sampleOverflow }));
       }

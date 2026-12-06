@@ -90,3 +90,16 @@ The static hosting manifest is `.openai/hosting.json`; the published build serve
 - Show a before/after result for the projectile/effect pool and render-pruning steps.
 - Show the final simultaneous workload, then demonstrate tower placement, upgrade/sale, pause/speed controls, and campaign play.
 - Keep the recording between 2 and 5 minutes. Include the final URL and verified values in `NUMBERS.md` after the live run.
+
+## CPU-friendly stress view
+
+Open the built game with `?tdPerf=cpu`, start the Engine Room baseline, then advance to the last comparison. That last step replaces Pixi rendering with a 600 × 380 Canvas 2D bitmap: a cached map and bounded markers drawn from the live positions of enemies, towers, projectiles, and effects. Movement, targeting, damage, entity counts, and the fixed simulation tick are unchanged. Sprites and lighting are simplified in this view only. The normal campaign and the earlier Engine Room steps still use Pixi and require a working WebGL context (a software implementation is sufficient).
+
+For a same-machine comparison of the two final views, start the production preview and run the following on a shell with Playwright Chromium (or set `CHROMIUM_PATH` to a compatible Chromium executable):
+
+```sh
+BENCH_RENDER_MODE=software BENCH_VARIANTS=all,cpu BENCH_STEPS=3 BENCH_REPEATS=3 npm run measure
+node scripts/smoke-cpu.mjs
+```
+
+Expect the comparison script to return status 2 if any row is invalid, even when other rows pass. Inspect `artifacts/performance-results.json` and the separate per-run metrics in [NUMBERS.md](NUMBERS.md); browser-run validity is not the same as a threshold pass.
